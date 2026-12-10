@@ -1,0 +1,753 @@
+#+TITLE: RoleRadar: architecture and design
+#+OPTIONS: toc:3 num:t ^:nil
+#+STARTUP: overview
+
+This document describes how RoleRadar is built and why. It is written for an engineer who will read
+or change the code. For installation, configuration and operations, see [[file:README.md][README.md]].
+
+Paths are relative to the repository root. Backend modules live in =backend/src/roleradar/=.
+
+* Goals and non-goals
+
+** Goals
+
+- Rank every job against each of several resumes *independently*, so one job can score differently
+  per resume and no score leaks between resumes.
+- Scrape a curated list of sources through stable, public JSON APIs where they exist, and degrade
+  gracefully to generic pages.
+- Let the user pick the AI provider, including local models and the server's own Claude or Codex CLI.
+- Run as one small process plus one scheduler on a homelab, with one SQLite file as the only state.
+- Keep every AI call replaceable: a provider is one adapter with two methods.
+- Be honest in the output. The ranking prompt asks for candid compensation and red-flag analysis, not
+  encouragement.
+
+** Non-goals
+
+- *Multi-user or authentication.* There is one implicit user and no login. Access control is the
+  deployment's job. See [[#security][Security]].
+- *Application tracking beyond a per-resume status.* A job is =unreviewed=, =saved=, =applied= or
+  =dismissed=. There is no pipeline, notes or reminders.
+- *Scraping the open web.* Sources are a curated watchlist. AI discovery supplements it and does not
+  replace it.
+- *Horizontal scaling.* Sync state is in process memory and SQLite has one writer. Run one API worker.
+- *Schema migrations.* The schema is created with =create_all=. See [[#limitations][Known limitations]].
+
+* Component diagram
+
+#+begin_src text
+  Browser: Svelte 5 SPA (Vite build, served by the API in production)
+      |
+      |  JSON over HTTP (/api/*)         static files (/, /assets/*)
+      v
+  +----------------------- FastAPI process (uvicorn, one worker) -----------------------+
+  |                                                                                      |
+  |  routers  system | resumes | jobs | companies | providers | sync                     |
+  |      |                                                                               |
+  |      v                                                                               |
+  |  sync.orchestrator --------> ingest   scrape, normalize, upsert, prefilter,          |
+  |      |      |                  |      seed, verify                                   |
+  |      |      |                  v                                                      |
+  |      |      |               scrapers  greenhouse, ashby, lever, hn, builtin, generic  |
+  |      |      |                                                                         |
+  |      |      +--------------> ai.discovery ---> ai.tools (backend tools)               |
+  |      |                          |                                                     |
+  |      +-----------------------> ranking                                               |
+  |                                 |                                                     |
+  |                                 v                                                     |
+  |                              ai.providers  local, openrouter, anthropic, openai,     |
+  |                                            venice, claude_cli, codex_cli              |
+  |                                                                                      |
+  |  db.py: SQLAlchemy async + aiosqlite, write_lock                                     |
+  +------------------|------------------------------|------------------|-----------------+
+                     v                              |                  |
+             data/roleradar.db (WAL)                |                  |
+             data/resumes/                          |                  |
+                                                    | HTTPS            | HTTPS or subprocess
+  scheduler process                                 v                  v
+  python -m roleradar.scheduler          ATS JSON APIs, HN Algolia,   LLM APIs, local model
+      |                                  BuiltIn, careers pages,      servers, claude/codex
+      | POST /api/sync                   headless Chromium            CLIs on the server
+      +-----> FastAPI process
+#+end_src
+
+Two processes run in every deployment. The *API* serves the SPA and the JSON API and executes syncs.
+The *scheduler* is a loop that calls =POST /api/sync= on a timer. It shares no state with the API
+other than HTTP, so it can restart independently.
+
+** Layout
+
+| Path                            | Role |
+|---------------------------------+------|
+| =backend/src/roleradar/main.py= | App factory, lifespan, SPA static serving |
+| =config.py=                     | =Settings= from =ROLERADAR_*= env vars and =.env= |
+| =db.py=, =models.py=            | Engine, WAL pragmas, =write_lock=, ORM models |
+| =schemas.py=                    | Pydantic request/response models and the ranking contract |
+| =api/=                          | One router per resource |
+| =sync/orchestrator.py=          | Sync run lifecycle and phases |
+| =ingest/=                       | Normalize, dedupe, prefilter, upsert, seed, verify |
+| =scrapers/=                     | One connector per source type |
+| =ai/providers/=                 | Provider adapters |
+| =ai/tools.py=, =ai/discovery.py= | Backend tools and the discovery agent |
+| =ranking/=                      | Ranking prompt, cache and output coercion |
+| =resumes/=                      | Text extraction for pdf, tex, md, txt |
+| =secrets_store.py=, =tls.py=    | Key encryption and OS trust store |
+| =scheduler.py=                  | Periodic sync trigger |
+| =frontend/=                     | Svelte 5 SPA |
+| =deploy/=                       | Dockerfile, Compose, NixOS module, systemd unit, Caddyfile |
+| =e2e/=                          | Playwright tests with mock ATS and LLM servers |
+
+** HTTP API
+
+FastAPI publishes the OpenAPI document at =/openapi.json= and interactive docs at =/docs=. The SPA
+catch-all returns =index.html= for any other =GET=, so an unknown =/api/...= path returns =200= with
+HTML.
+
+| Router    | Endpoints |
+|-----------+-----------|
+| system    | =GET /api/health=, =GET /api/status=, =GET /api/settings=, =PUT /api/settings= |
+| resumes   | =GET /api/resumes/defaults=, =GET /api/resumes=, =POST /api/resumes= (multipart), =GET PATCH DELETE /api/resumes/{id}=, =PUT /api/resumes/{id}/file=, =POST /api/resumes/reorder= |
+| jobs      | =GET /api/resumes/{id}/jobs=, =GET /api/resumes/{id}/jobs/{job_id}=, =PUT /api/resumes/{id}/jobs/{job_id}/status=, =POST /api/resumes/{id}/jobs/{job_id}/rescore=, =GET /api/jobs/{job_id}/compare= (query parameters =a= and =b= are resume IDs), =PUT /api/jobs/{job_id}/prefilter-override= |
+| companies | =GET POST /api/companies=, =PATCH DELETE /api/companies/{id}=, =POST /api/companies/verify= |
+| providers | =GET /api/providers/types=, =GET POST /api/providers=, =PATCH DELETE /api/providers/{id}=, =POST /api/providers/{id}/activate=, =POST /api/providers/{id}/test=, =POST /api/providers/test= |
+| sync      | =POST /api/sync= (202), =GET /api/sync/latest=, =GET /api/sync/{run_id}=, =POST /api/sync/{run_id}/cancel= |
+
+All job listing is resume-scoped. There is no resume-independent job list endpoint, which makes
+per-resume isolation structural. The list endpoint loads rows and filters in Python (=limit= defaults
+to 500, maximum 5000), which is adequate for the expected job counts.
+
+* Data model
+
+The schema is in =models.py=. SQLite runs in WAL mode with =foreign_keys=ON= and
+=busy_timeout=30000=, set on every connection in =db.py=.
+
+#+begin_src text
+  resumes 1---* rankings *---1 jobs *---1 companies
+     |                          |
+     +---* job_status *---------+            providers      app_settings      sync_runs
+#+end_src
+
+** Tables
+
+| Table          | Key columns | Constraints and notes |
+|----------------+-------------+-----------------------|
+| =resumes=      | =id=, =label=, =filename=, =file_type=, =file_path=, =extracted_text=, =content_hash=, =track_tags= (JSON), =standing_context=, =tab_order=, =active= | =content_hash= is SHA-256 of the *extracted text*, not the file bytes. Indexed. It is one input to the ranking profile hash, not the whole of it. Deleting a resume cascades to its =job_status= and =rankings= rows. |
+| =companies=    | =id=, =name=, =category=, =ats_type=, =slug=, =careers_url=, =enabled=, =verify_status=, =verify_note=, =last_verified_at=, =last_scraped_at= | =UNIQUE (ats_type, slug)= as =uq_company_board=. SQLite treats NULLs as distinct, so any number of =custom= rows with a NULL slug are allowed. |
+| =jobs=         | =id=, =company_id=, =company_name=, =source=, =external_id=, =canonical_url=, =title=, =normalized_title=, =location=, =work_mode=, =salary_text=, =salary_min=, =salary_max=, =tech_keywords= (JSON), =description=, =posted_at=, =content_hash=, =prefilter_passed=, =prefilter_reason=, =prefilter_override=, =first_seen_at=, =last_seen_at= | =canonical_url= is unique. =UNIQUE (company_id, normalized_title, location)= as =uq_job_identity=. =company_id= is =ON DELETE SET NULL=, so deleting a company keeps its jobs. Jobs are global: they are shared by all resumes. |
+| =job_status=   | =resume_id=, =job_id=, =status=, =updated_at= | Primary key =(resume_id, job_id)=. Both foreign keys cascade. A missing row means =unreviewed=. |
+| =rankings=     | =id=, =resume_id=, =job_id=, =resume_hash=, =job_hash=, =provider=, =model=, =fit_score=, =verdict=, =comp_reality_check=, =comp_viability=, =why_it_fits_this_resume=, =buzzword_decode= (JSON), =missing_or_watchouts= (JSON), =raw= (JSON), =created_at= | =UNIQUE (resume_id, job_id, resume_hash, job_hash, provider, model)= as =uq_ranking_cache=. =resume_hash= holds the profile hash described below, not =resumes.content_hash=. Index on =(resume_id, job_id)=. Foreign keys cascade. |
+| =providers=    | =id=, =type=, =name=, =base_url=, =api_key_enc=, =model=, =web_search=, =timeout_s=, =concurrency=, =extra= (JSON), =is_active=, =last_test_ok=, =last_test_message= | At most one active provider. The code enforces it by clearing =is_active= on all rows before it sets one. There is no database constraint. =api_key_enc= is prefixed =fernet:= or =plain:=. |
+| =app_settings= | =key=, =value= (JSON) | Key =app= holds the SearXNG URL, comp baseline, sync interval, prefilter settings, discovery toggle and ranking cap. Key =watchlist_seeded= records that first-boot seeding has run. |
+| =sync_runs=    | =id=, =status=, =phase=, =options= (JSON), =progress_done=, =progress_total=, =stats= (JSON), =log= (JSON list), =error=, =started_at=, =finished_at= | =status= is =running=, =succeeded=, =failed= or =cancelled=. |
+
+** Per-resume isolation
+
+Jobs are global, and everything that depends on a resume is keyed by the resume:
+
+- *Rankings* are keyed by =(resume_id, job_id, resume_hash, job_hash, provider, model)=.
+  - =resume_hash= is the *profile hash*, =ranking.profile_hash(resume, comp_baseline)=: SHA-256 over
+    =PROMPT_VERSION=, the extracted text, the label, the sorted track tags, the standing context and
+    the compensation baseline. It covers every resume-side input to the ranking prompt.
+  - =job_hash= is =jobs.content_hash=: SHA-256 over title, location, salary text and description.
+  - =provider= and =model= are those of the active provider when the ranking was made.
+  - Because =resume_id= and =job_id= are in the key, two resumes with identical text rank
+    independently.
+- *Status* is =job_status= per =(resume, job)=. Saving a job on one tab does not touch another tab.
+- *Prompts* contain exactly one resume. The ranking prompt for resume A never includes resume B's text,
+  and the end-to-end test asserts it.
+- *Filters* in the UI are stored per resume tab.
+
+The cache key makes re-ranking idempotent. Re-running a sync after nothing changed makes zero model
+calls, because =_jobs_needing_rank= skips jobs that already have a ranking for this resume with the
+current profile hash, job hash, provider and model. Changing the active provider or model ranks everything again under the new
+key, and the old rows stay in place.
+
+*** Which ranking a tab shows
+
+=_pick_ranking= in =api/jobs.py= chooses one row per job for a resume:
+
+1. Candidates are all rankings for this resume and job.
+2. A candidate is *fresh* when its =resume_hash= equals the resume's current profile hash and its
+   =job_hash= equals the job's current =content_hash=. If any candidate is fresh, only those are used.
+   Otherwise all candidates are used and the row is marked =ranking_stale=.
+3. Within the pool, prefer the active provider and model.
+4. Take the newest by =created_at=.
+
+*** Stale detection
+
+A ranking goes stale when *any* of these change:
+
+- The resume file is replaced and the extracted text differs (=PUT /api/resumes/{id}/file=).
+- The resume's label, track tags or standing context are edited (=PATCH /api/resumes/{id}=).
+- The compensation baseline app setting changes.
+- =PROMPT_VERSION= is bumped in the code.
+- The job's description, title, location or salary text changes (a new =job_hash=).
+
+Nothing is deleted when this happens. Old rows stay and the new ranking is a new row.
+
+- A job whose rankings are all old is returned with =ranking_stale: true= and shows an amber dot.
+- =ResumeOut.stale_ranking_count= is the number of distinct jobs that have a ranking for the resume
+  but none with the current profile hash. The UI shows a banner with a *Re-rank* button, which starts
+  a rank-only sync for that resume. After the re-rank the count returns to zero, because superseded
+  rows do not count. The count compares the profile hash only, so a job whose own text changed is
+  marked stale per job but not counted here.
+- The next sync that ranks the resume picks up stale jobs automatically, because they have no ranking
+  under the current key.
+- *Re-score* on a job calls the model with =force=True= and rewrites the row for the current key.
+
+* Sync pipeline
+
+A sync is one =sync_runs= row plus one asyncio task in the API process. =POST /api/sync= accepts:
+
+| Field         | Default | Meaning |
+|---------------+---------+---------|
+| =scrape=      | =true=  | Run scrape and refilter. |
+| =discover=    | =true=  | Run AI discovery (also requires the app setting =discovery_enabled=). |
+| =rank=        | =true=  | Run ranking. |
+| =resume_ids=  | all active resumes | Limit discovery and ranking to these resumes. |
+| =company_ids= | all eligible companies | Limit scraping to these companies. |
+
+#+begin_src text
+  queued -> scraping -> filtering -> discovering -> ranking -> done
+              |             |            |             |
+        concurrent      all jobs     per resume,   per resume,
+        HTTP fetches    re-evaluated sequential    bounded by provider
+        (6 at a time)                              concurrency
+#+end_src
+
+** Phases
+
+1. *Scrape* (=phase=scraping=). Select companies that are enabled and not =failed=. Fetch up to 6 at
+   a time (=SCRAPE_CONCURRENCY=) with a shared =httpx= client (30 second timeout, follows redirects).
+   A failed source increments =scrape_errors= and the run continues.
+2. *Refilter* (=phase=filtering=). Re-apply the prefilter to every job, so a changed pattern list
+   takes effect on existing jobs. Runs only when =scrape= is true.
+3. *Discover* (=phase=discovering=). For each target resume, in order, run the discovery agent. Skipped
+   with a log line when there is no active provider or discovery is off.
+4. *Rank* (=phase=ranking=). For each resume, rank the jobs that need it. Skipped with a log line when
+   there is no active provider.
+
+Selecting jobs to rank (=_jobs_needing_rank=): the job passed the prefilter or has the override, has
+no ranking for this resume with the current profile hash, the job's current =content_hash=, and the
+active provider and model, and is not =dismissed= for that resume. The newest =max_rank_per_sync= jobs (default 200) are taken per resume.
+
+** Concurrency model
+
+- Everything runs on one asyncio event loop. A sync is a background task started with
+  =asyncio.create_task=. At most one runs at a time. A start lock makes the check-and-start atomic, and
+  a second =POST /api/sync= gets =409=.
+- *Reads and HTTP fetches are concurrent.* Scrapes are bounded by a semaphore of 6. Verification uses
+  a semaphore of 8. Ranking is bounded per resume by the provider's =concurrency= setting.
+- *Writes are serialized.* SQLite allows one writer. The upsert of a scraped batch takes
+  =db.write_lock=, an =asyncio.Lock=, so concurrent scrapes queue in memory instead of timing out on
+  the database. Other writes, such as progress flushes and ranking inserts, are small and rely on
+  =busy_timeout=.
+- Each scrape, progress flush and ranking uses its own session. A ranking insert that loses a race
+  on the unique cache key rolls back and returns the winner's row.
+- Resumes are ranked one after another. Jobs within a resume are ranked concurrently.
+
+** Progress and logging
+
+Progress is held in memory in the running task and flushed to the =sync_runs= row by one writer at a
+time (a flush lock), so concurrent workers cannot overwrite each other's counters. A browser reads the
+row, so a reloaded page sees the same state.
+
+- =phase= and =status= show where the run is. =progress_done= and =progress_total= are reset at the
+  start of each phase.
+- =stats= is a counter map: =jobs_inserted=, =jobs_updated=, =scrape_errors=, =discovered_jobs=,
+  =discovered_boards=, =discovery_errors=, =ranked=, =rank_errors=.
+- =log= is a list of timestamped lines, capped to the last 200 (=LOG_TAIL=).
+- The SPA polls =GET /api/sync/latest= every 1.5 seconds while =status= is =running= and refreshes its
+  job, resume and company queries when the run ends.
+
+** Cancellation
+
+=POST /api/sync/{run_id}/cancel= cancels the asyncio task. The task catches =CancelledError=, writes
+=status=cancelled= and =phase=done=, and re-raises. In-flight HTTP calls are aborted. Rows already
+committed stay. Cancelling a run that is not the current one does nothing.
+
+** Restart recovery
+
+Run state is in memory, so a process restart orphans a =running= row. On startup the lifespan calls
+=recover_interrupted=, which marks every =running= run as =failed= with the error
+=Interrupted by server restart=. Nothing resumes automatically. The next sync is idempotent because
+of the ranking cache.
+
+** First boot: seeding and verification
+
+On startup, unless =ROLERADAR_SEED_WATCHLIST=false=, the app checks for the =app_settings= row
+=watchlist_seeded=. When it is absent, =seed_watchlist= inserts every entry from =ingest/seed.py=
+whose name (case-insensitive) is not already in =companies=, and the row is written. Seeding therefore
+runs *once* and a deleted seed company does not come back. A database that predates the marker gets
+one more seed pass on its next start. Entries that were guesses carry a
+note, =seed: board slug/url is a best guess, needs verification=.
+
+When any rows were inserted, and unless =ROLERADAR_SKIP_SEED_VERIFICATION= is set, a background task
+runs =verify_companies= over all enabled companies. Verification is cheap by design:
+
+- =greenhouse=, =ashby=, =lever=: call the connector's =probe=. A 404 or an empty board is
+  =needs_discovery=.
+- =custom=, =hn=, =builtin=: run =fetch= and treat zero postings as =needs_discovery=. For =custom=
+  the Chromium fallback is disabled, so pages that need JavaScript land in =needs_discovery=.
+- Any exception is =failed=. =failed= sources are excluded from syncs.
+
+* Scraper design
+
+** Connector protocol
+
+=scrapers/base.py= defines the interface. A connector is stateless and is constructed per use by
+=get_connector(ats_type)=.
+
+#+begin_src python
+class Connector(Protocol):
+    ats_type: str
+
+    async def fetch(self, client: httpx.AsyncClient, company: CompanyRef) -> list[RawPosting]: ...
+
+    async def probe(self, client: httpx.AsyncClient, slug: str) -> ProbeResult: ...
+#+end_src
+
+=RawPosting= is the source's data before normalization. =probe= answers "does this board exist and
+have jobs" without storing anything. A connector raises on transport errors. A 404 from an ATS means
+the board does not exist and is returned as an empty result by the shared =get_json_or_none= helper.
+
+| =ats_type=  | Source |
+|-------------+--------|
+| =greenhouse= | =GET {base}/v1/boards/{slug}/jobs?content=true=. Pay data from metadata fields whose name contains =pay=, =salary= or =compensation=. |
+| =ashby=      | =GET {base}/posting-api/job-board/{slug}?includeCompensation=true=. Unlisted postings are skipped. |
+| =lever=      | =GET {base}/v0/postings/{slug}?mode=json=. Salary is used only when the interval is yearly. |
+| =hn=         | Algolia =search_by_date= for the latest =whoishiring= "who is hiring" story, then =items/{id}=. Each top-level comment is parsed from its pipe-separated first line (company, role, location). =slug= holds keywords. |
+| =builtin=    | Fetches the search URL re-based onto =ROLERADAR_BUILTIN_BASE=. Reads JSON-LD, else job cards. |
+| =custom=     | The generic chain below. |
+
+** Generic fallback chain
+
+=GenericConnector.fetch= tries these in order and returns the first non-empty result:
+
+1. *JSON.* The response is JSON by content type or by first character. Walk the structure for lists of
+   objects that have a title key (=title=, =text=, =name=, =position=) and a URL key.
+2. *Feed.* RSS =item= or Atom =entry= elements.
+3. *Static JSON-LD.* =<script type="application/ld+json">= blocks containing =JobPosting=, including
+   nested =@graph= and =itemListElement=.
+4. *Playwright.* Render the page in headless Chromium (=networkidle=, 20 second timeout), then try
+   JSON-LD again, then a link heuristic: anchors whose URL contains =/job=, =/career=, =/position=,
+   =/opening= or =/role= and whose text is 5 to 120 characters and not a generic label such as
+   "careers" or "apply".
+
+Step 4 is skipped when =ROLERADAR_DISABLE_PLAYWRIGHT=1= or when the caller passes
+=use_playwright=False=, as verification does. The link heuristic is only applied to rendered pages.
+
+** Normalization
+
+=ingest/normalize.py= turns a =RawPosting= into a =NormalizedJob=:
+
+- *Description.* HTML is converted to text, with list items kept as dash-prefixed lines.
+- *Canonical URL.* Lowercase scheme and host, trailing slash removed, fragment dropped, and =utm_*= and
+  tracking parameters (=gh_src=, =lever-source=, =lever-origin=, =ref=, =src=, =source=) removed.
+- *Normalized title.* Lowercased, requisition IDs removed, punctuation collapsed. It is used only for
+  dedupe.
+- *Salary.* Structured fields from the source win. Otherwise the first *annual USD range* in the
+  salary text, then in the description. =$150k-$200k=, =$150,000 to $200,000= and a shared =k= suffix
+  are understood. Hourly ranges and figures under 1000 are ignored.
+- *Work mode.* =hybrid=, =remote=, =onsite= or =unknown=. Order of evidence: the source's workplace
+  type, the location string, then phrases in the description.
+- *Keywords.* =tech_keywords= is matched against a fixed vocabulary (=TECH_VOCAB=) plus a
+  case-sensitive heuristic for Go.
+- *Content hash.* SHA-256 over title, location, salary text and description. It drives both update
+  detection and the ranking cache.
+
+** Dedupe
+
+=upsert_postings= looks for an existing job by, in order:
+
+1. =canonical_url=.
+2. Company, normalized title and location. For a posting with a known company this is
+   =(company_id, normalized_title, location)=. For an aggregator posting with no matching company it is
+   =company_id IS NULL= with the same company name, title and location.
+
+On a hit, =last_seen_at= is bumped. The refreshable fields are overwritten only when the content hash
+changed and the job came from the same =source=. A posting seen from a different source does not
+overwrite the first source's data. =hn= and =builtin= postings are matched to a watchlist company by
+case-insensitive name and stored under it when found.
+
+Two postings with the same title and location at the same company collapse into one job. That removes
+duplicate listings and also merges genuinely separate openings with identical titles.
+
+** Prefilter
+
+The prefilter runs at upsert time and again in the refilter phase. A title is excluded when:
+
+- =prefilter_enabled= is true, and
+- it matches any pattern in =prefilter_exclude_title_patterns= (interns, junior, campus, recruiters,
+  sales, marketing and similar), or
+- =prefilter_require_engineering= is true and the title does not match an engineering regex.
+
+Only the title is examined. Excluded jobs are stored with =prefilter_passed=false= and a reason. They
+are hidden from lists and not ranked unless the user sets *Override* on a job
+(=PUT /api/jobs/{id}/prefilter-override=). The override is a separate flag that the refilter never
+resets, so a user's decision survives later pattern edits.
+
+* AI layer
+
+** Provider adapter interface
+
+=ai/providers/base.py= defines the contract. A provider is built from a =ProviderConfig= and
+implements:
+
+#+begin_src python
+class LLMProvider(ABC):
+    async def test_connection(self) -> ConnectionTestResult: ...
+
+    async def complete_json(self, system: str, user: str, json_schema: dict) -> dict:
+        """Return a parsed JSON object conforming (best effort) to json_schema."""
+
+    async def run_agent(self, system: str, user: str, tools: list[Tool], max_steps: int = 8) -> AgentResult:
+        """Run a tool-calling loop (plus native web search when enabled), return the final text."""
+#+end_src
+
+- =complete_json= is for ranking: single-shot, structured output.
+- =run_agent= is for discovery: a multi-step loop with tools. =AgentResult= has the final text, a
+  record of tool calls and any citations.
+
+| Class                          | Types served | Wire format |
+|--------------------------------+--------------+-------------|
+| =OpenAICompatProvider=         | =local=, =openrouter=, =venice= | Chat Completions. =response_format= is =json_object= by default. |
+| =OpenAIProvider=               | =openai= | Responses API with =text.format= =json_schema=. Setting =extra.api_mode= to =chat= falls back to Chat Completions. |
+| =AnthropicProvider=            | =anthropic= | Messages API. Structured output through a forced =emit_json= tool. |
+| =ClaudeCLIProvider=, =CodexCLIProvider= | =claude_cli=, =codex_cli= | Subprocess. |
+
+Every provider holds a semaphore sized by =concurrency=, so the setting bounds concurrent calls even
+when the caller does not.
+
+** Structured output and the JSON repair round trip
+
+=BaseProvider.complete_json= appends the JSON schema to the system prompt and then:
+
+1. Requests the completion.
+2. Parses it with =extract_json=, which tolerates code fences and surrounding prose by trying fenced
+   blocks and then balanced-brace objects. It validates the result with a small schema check (type,
+   required, properties, items, enum).
+3. On failure, makes *one* repair call. The conversation gets the model's reply and a message naming
+   the problem, asking for only corrected JSON.
+4. On a second failure, raises =ProviderError=.
+
+OpenAI-compatible providers also retry once without =response_format= when the server rejects it
+(status 400, 404, 415, 422, 500 or 501). This lets local servers that lack JSON mode work.
+
+Ranking adds a last defense. =coerce_ranking= normalizes near-misses before validation: a score
+returned as text or a float, verdict wording variants mapped to the four verdicts, and a viability
+given as a percentage.
+
+** The tool-calling loop
+
+Each adapter implements the loop in its own wire format, with the same rules:
+
+- Tools are declared with a JSON schema. A =Tool= pairs a schema with an async handler.
+- When the model requests a tool, the handler runs and its string result goes back to the model.
+  *Tool errors are returned to the model as text*, not raised, so the model can retry or move on.
+- The last allowed step sets =tool_choice= to =none=, which forces a text answer.
+- Running out of steps without an answer raises =ProviderError=.
+- Native web search (Anthropic =web_search= server tool, OpenAI =web_search=) is added to the tool
+  list when the provider's =web_search= flag is on. OpenRouter and Venice enable it in the request
+  instead.
+
+*** Backend tools
+
+=ai/tools.py= builds the tool set for each run:
+
+| Tool              | Purpose |
+|-------------------+---------|
+| =probe_ats_board= | Calls a connector's =probe= for =greenhouse=, =ashby= or =lever= and a guessed slug. |
+| =fetch_page=      | Fetches a public page and returns its text, truncated to 15,000 characters. |
+| =query_hn_jobs=   | Searches the latest Hacker News hiring thread by keywords, up to 15 results. |
+| =searxng_search=  | Added only when a SearXNG URL is configured. Returns up to 8 results. |
+
+*SSRF guard.* =fetch_page= fetches URLs chosen by a model, which in turn read untrusted pages.
+=ensure_public_url= therefore:
+
+- accepts only absolute =http= or =https= URLs;
+- resolves the host and rejects it if *any* address is not globally routable (loopback, private,
+  link-local and so on);
+- also rejects NAT64 addresses (=64:ff9b::/96= and =64:ff9b:1::/48=) and IPv6 addresses that embed a
+  non-public IPv4 address (IPv4-mapped, 6to4 and Teredo), which could otherwise reach internal hosts
+  through a translator;
+- *pins* the connection to the IP address it validated. The request goes to that address with the
+  original =Host= header and TLS server name, so a second DNS lookup cannot return a different answer
+  between the check and the connection (DNS rebinding);
+- follows redirects manually, up to 5 hops, and runs the same check and pinning on each hop;
+- caps the response body at 2 MB and the whole fetch, redirects included, at 30 seconds;
+- exempts only the exact host and port of the configured SearXNG URL. That request is not pinned.
+
+** CLI providers
+
+=claude_cli= and =codex_cli= run the vendor CLI as a subprocess instead of calling an HTTP API. This
+reuses a subscription that is already logged in on the server.
+
+- *Opt-in gating.* =resolve_binary= requires the short name (=claude=, =codex=) to be listed in
+  =ROLERADAR_CLI_PROVIDERS= and the binary to exist. The binary name or path comes only from the
+  server environment, =ROLERADAR_CLAUDE_BIN= or =ROLERADAR_CODEX_BIN=, and falls back to the short name
+  looked up on =PATH=. A provider's =extra= has no =binary= key, so an API client cannot choose which
+  executable the server runs. =provider_type_infos= reports
+  =available=false= with a reason otherwise, and =POST /api/providers= rejects the type.
+- *Invocation.* =asyncio.create_subprocess_exec= with stdin closed, a temporary directory as the
+  working directory and the provider =timeout_s=. The process starts in its own session. On timeout or
+  cancellation the whole process group is killed, so helper processes do not outlive the call. A
+  non-zero exit raises with the tail of the output.
+- *Claude.* =claude -p <prompt> --output-format json --no-session-persistence=, with
+  =--tools WebSearch,WebFetch= when web search is on and =--tools ""= when it is off. The adapter reads
+  the =result= field.
+- *Codex.* =codex exec --json --skip-git-repo-check --ephemeral --sandbox read-only=, plus
+  =-c web_search="live"= when web search is on. The adapter reads the last =agent_message= event.
+- *No backend tools.* =run_agent= cannot give a CLI the HTTP tool loop. It appends a note that the
+  backend tools are unavailable and lets the CLI use its own web search.
+- *Structured output.* =complete_json= flattens the messages into one prompt, so the same repair
+  round trip applies.
+- *Test.* =test_connection= runs =--version=. It proves the binary runs, not that it is logged in.
+
+** Discovery flow
+
+=ai/discovery.py= runs once per active resume during the discover phase:
+
+1. Build a prompt from the resume label, tags, standing context, the first 8,000 characters of the
+   resume text, the companies in =needs_discovery= (with the slug last tried), and up to 150 names of
+   already-watched companies.
+2. Call =run_agent= with the backend tools and at most 10 steps. The system prompt requires real
+   posting URLs and a final JSON object with =roles= and =boards=.
+3. Parse the final text with =extract_json=. If that fails, run it through =complete_json= with a
+   conversion prompt.
+4. Convert =roles= into =RawPosting= rows with =source=ai_discovery=, dropping any without a company,
+   title and =http(s)= URL, and deduplicating by URL. They enter the normal =upsert_postings= path, so
+   the same dedupe and prefilter apply, and they are ranked like any other job.
+5. Convert =boards= into suggestions. A =greenhouse=, =ashby= or =lever= suggestion needs a slug. Other
+   types need a =careers_url=. Suggestions that duplicate an existing verified board are dropped.
+6. The orchestrator applies the suggestions: new companies are inserted as =unverified=, and existing
+   =needs_discovery= or =failed= companies are corrected and reset to =unverified=.
+
+A discovery failure for one resume increments =discovery_errors= and does not stop the run.
+
+** The ranking prompt
+
+=ranking/prompt.py= defines the system prompt and the output schema. The user prompt contains one
+resume (label, tags, standing context, text up to 12,000 characters), the compensation baseline, and
+one job (title, company, location, work mode, salary, URL and description up to 12,000 characters).
+
+The output fields are deliberately candid:
+
+| Field                      | Purpose |
+|----------------------------+---------|
+| =fit_score= (0-100)        | How well this resume competes for this role. 85 and above means a top-decile candidate. |
+| =verdict=                  | One of =Strong Target=, =Worth Applying=, =Stretch / Pivot=, =Skip=. |
+| =comp_reality_check=       | Compares likely cash compensation to the *comp baseline*. A band whose cap is below the baseline is called a pay cut. Says plainly when pay leans on illiquid equity, a low base with a bonus target, or is not listed. |
+| =comp_viability= (0-1)     | Probability that the realistic cash package meets the baseline, or null. The =comp= sort uses it first. |
+| =why_it_fits_this_resume=  | Must cite concrete specifics from this resume. Generic praise is treated as a failure. |
+| =buzzword_decode=          | Phrases from the job description translated into engineering trade-offs, for example "greenfield" means no existing users or guardrails. Only phrases that appear in the description. |
+| =missing_or_watchouts=     | Concrete gaps and red flags: unlisted salary, on-site days, stack or seniority mismatch, relocation, on-call, visa or clearance. |
+
+The comp baseline is an app setting, not a resume property, and the prompt states it as the user's
+current all-cash compensation.
+
+* Security
+:PROPERTIES:
+:CUSTOM_ID: security
+:END:
+
+** No authentication
+
+There is no login, session or API token. Every endpoint is open to whoever can reach the port.
+Through it a caller can read resumes, change providers, start syncs, spend AI quota and, with the CLI
+providers enabled, run the server's logged-in CLI. The supported answer is network placement:
+
+- bind to loopback and publish through a Cloudflare Tunnel protected by Cloudflare Access (see
+  [[file:README.md][README.md]]);
+- or keep the port on a trusted LAN or VPN only.
+
+Never forward the port to the internet. The scheduler calls the API over loopback or the Compose
+network, so an identity-aware proxy in front of the public hostname does not block it.
+
+** Host header allow-list
+
+=main.py= adds Starlette's =TrustedHostMiddleware= with the hosts from =ROLERADAR_ALLOWED_HOSTS= (a
+comma-separated list, default =*=). Requests with any other =Host= header get =400=. This defeats DNS
+rebinding: a hostile page cannot make your browser talk to the API through a name you did not list. It
+is not authentication. Restrict it in every deployment that is reachable from a browser, and include
+the names the scheduler and health checks use (=127.0.0.1=, =localhost=, and =api= under Compose). The
+NixOS module exposes it as =services.roleradar.allowedHosts=.
+
+** Secrets
+
+- Provider API keys are stored in =providers.api_key_enc=. With =ROLERADAR_SECRET_KEY= set (a Fernet
+  key) the value is =fernet:= plus the ciphertext. Without it the value is =plain:= plus the key, and a
+  warning is logged at startup.
+- Decryption accepts both prefixes, so keys saved before the secret key was set keep working. They
+  stay plaintext until saved again.
+- A missing or mismatched secret key raises on decrypt. The provider list shows =‹undecryptable›=.
+- There is no key rotation tool.
+- *Stored keys do not follow a changed endpoint.* =PATCH /api/providers/{id}= answers =400= when the
+  =base_url= changes on a provider that has a stored key and the request does not include a new
+  =api_key=. This prevents an API client from redirecting the stored key to a host it controls.
+- *Masking.* API responses never include a key. =ProviderOut.api_key_masked= shows the first three and
+  last four characters for keys longer than 10, and the last two otherwise. On update, omitting
+  =api_key= keeps the stored key and an empty string clears it.
+- *Scope.* Encryption protects the key at rest in the database file and in backups. The process holds
+  decrypted keys in memory and sends them to the provider.
+- The CLI providers hold no key in RoleRadar. They rely on the login of the service user.
+
+** Outbound requests
+
+- =fetch_page= is protected by the SSRF guard described above: public addresses only, DNS pinning,
+  a body size cap and an overall deadline.
+- Provider base URLs and the SearXNG URL are set by the user and are not restricted.
+- Scrapers fetch URLs derived from the watchlist and from ATS responses. They do not apply the
+  =fetch_page= guard.
+
+** TLS trust store
+
+=tls.use_system_trust_store()= calls =truststore.inject_into_ssl()= at startup in both the API and
+the scheduler. TLS verification then uses the operating system's trust store instead of =certifi=
+alone, so private and corporate CAs work for local model servers and proxies.
+
+** Resume uploads
+
+Uploads must be =pdf=, =tex=, =md= or =txt= and at most 10 MiB. Files are stored under
+=data/resumes/= with a random name and the original extension. Text is extracted with =pypdf= or
+simple converters. Nothing in a resume is executed.
+
+* Frontend architecture
+
+The SPA is Svelte 5 (runes), Vite and Tailwind 4, in =frontend/=. In development, Vite serves on port
+5173 and proxies =/api= to =127.0.0.1:8420=. In production, =npm run build= produces =frontend/dist=
+and the API serves it.
+
+** Components
+
+=App.svelte= mounts a TanStack =QueryClientProvider= around =Dashboard=, which owns the page.
+
+| Component                                | Role |
+|------------------------------------------+------|
+| =Dashboard=                              | Composition root. Stale-ranking banner, modals, job drawer. |
+| =TopBar=                                 | Brand, resume tabs, sync control, Watchlist and AI Settings buttons, theme toggle. |
+| =ResumeTabs=                             | One tab per resume. Drag-and-drop and arrow buttons reorder through =POST /api/resumes/reorder=. |
+| =ResumeUpload=, =ResumeEdit=             | Upload, label, tags, standing context, replace file, re-rank, delete. |
+| =JobFilters=, =JobTable=, =ScoreBadge=   | The per-tab job list: sort, filters, rows with fit badge and verdict. |
+| =JobDrawer=, =RankingDetail=, =CompareView= | Job detail, status buttons, *Re-score*, the candid ranking fields, and a side-by-side of two resumes' rankings for the same job. |
+| =SyncStatus=                             | *Sync & Rank* button, phase and progress, log popover, cancel. |
+| =Watchlist=                              | Company CRUD, enable toggle, verify all, verify status badges. |
+| =ProviderSettings=, =AppSettingsForm=    | Provider CRUD, Test Connection, activate, and the app settings. |
+| =OnboardingBanner=, =Modal=              | Prompt to configure AI, and a modal shell. |
+
+** Data fetching
+
+- *TanStack Query* (=@tanstack/svelte-query=) owns server state. Query keys are centralized in
+  =lib/queries.ts=. Defaults: 5 second stale time, one retry, no refetch on window focus.
+- =useLatestSync= sets =refetchInterval= to 1.5 seconds while a run is =running= and to off
+  otherwise. When a run ends, =useInvalidateAfterSync= invalidates jobs, resumes, companies and status.
+- The job list query key includes the resume ID and the full filter object, so each tab caches
+  separately.
+
+** Per-tab view state
+
+=lib/viewState.ts= and =lib/ui.svelte.ts= persist state in =localStorage=:
+
+| Key                         | Value |
+|-----------------------------+-------|
+| =roleradar:filters:<id>=    | Filters for resume =<id>=: sort, status, work modes, categories, minimum score, text, include excluded, location scope. |
+| =roleradar:active-tab=      | ID of the selected resume tab. |
+| =roleradar:theme=           | =dark= or =light=. |
+
+Stored filters are sanitized on load: unknown enum values are dropped and the defaults apply.
+If =localStorage= is unavailable the app works and does not persist.
+
+** Generated API types
+
+The OpenAPI document is the contract. =dev-gen-types= runs =python -m roleradar.export_openapi= to
+write =frontend/openapi.json= and then =openapi-typescript= to write =frontend/src/api/schema.d.ts=.
+=src/api/types.ts= re-exports named types from the generated file, and =src/api/client.ts= is a thin
+=fetch= wrapper. A schema change that breaks the frontend fails =tsc --noEmit= in =dev-test=.
+
+* Testing strategy
+
+| Layer             | Location        | What it covers |
+|-------------------+-----------------+----------------|
+| Backend unit and contract | =backend/tests/= | API, ingest and normalization, scrapers, providers, CLI providers, discovery, ranking, resume extraction. |
+| Frontend          | =frontend/src/**/*.test.ts= | View-state sanitizing, reorder, score helpers, sync polling, the API client and the app shell, with Vitest and Testing Library. |
+| End to end        | =e2e/=          | The built SPA, the real API process and Chromium against mock servers. |
+
+** Mock HTTP servers instead of patched clients
+
+Provider and scraper tests talk to a real HTTP server on a free port, so they exercise the actual
+request construction, headers and parsing.
+
+- =backend/tests/mock_llm/server.py= is a mock LLM vendor. A test queues a scripted response per
+  =(method, path)=, optionally with a status and delay, and later asserts on the recorded requests. It
+  also tracks the maximum number of in-flight requests, which tests use to check concurrency limits.
+- Scraper tests use saved ATS payloads in =backend/tests/fixtures/ats/=.
+
+** CLI shims
+
+The CLI providers are tested with fake =claude= and =codex= executables written to a temporary
+directory that is the only entry on =PATH=. A shim logs its arguments, answers =--version=, and prints
+scripted output with a configurable delay and exit code. Tests assert the exact argument vector and
+the parsing of the output. The real binaries never run.
+
+** End to end
+
+=e2e/mock_server.py= is one Starlette app standing in for Greenhouse, Ashby, Lever, Hacker News,
+BuiltIn and an LLM vendor. =e2e/conftest.py= starts the real app as a subprocess with:
+
+- a temporary =ROLERADAR_DATA_DIR=;
+- =ROLERADAR_SEED_WATCHLIST=false= and =ROLERADAR_SKIP_SEED_VERIFICATION=true=;
+- =ROLERADAR_DISABLE_PLAYWRIGHT=1=;
+- every =ROLERADAR_*_BASE= variable pointing at the mock server.
+
+It then builds the SPA if =frontend/dist= is stale and drives Chromium with =pytest-playwright=. The
+tests need no network. They cover:
+
+- Two resumes ranking the same jobs differently, with the intern posting filtered out.
+- Tab-specific job drawers: the "why it fits" text names the right resume, and the mock records that
+  each resume's text appears only in its own ranking requests.
+- Status and filters persisting across a reload.
+- An AI-discovered role appearing after a sync and being ranked.
+
+* Known limitations
+:PROPERTIES:
+:CUSTOM_ID: limitations
+:END:
+
+- *No job expiry.* A job that disappears from a board stays in the database. =last_seen_at= stops
+  advancing but nothing removes or flags the job.
+- *No migrations.* =create_all= creates missing tables and does not alter existing ones.
+- *Stale count is per profile hash.* =stale_ranking_count= counts jobs without a ranking under the
+  current profile hash. It does not count jobs whose own text changed. Those are flagged per job by
+  =ranking_stale=.
+- *Single process.* The running sync is held in a module global. Do not run several API workers.
+- *Location scope is NYC-specific.* The =nyc= and =nyc_or_remote= scopes match a fixed regular
+  expression for the New York area.
+- *Default profile.* The default standing context, compensation baseline, prefilter patterns and seed
+  watchlist describe the author. Change them for your own search.
+
+* Roadmap
+
+These items are planned. None is implemented.
+
+** Interview prep per job
+
+A per-job *Interview Prep* view that assembles preparation material for the company and role:
+
+- *Company-tagged practice problems.* Import public datasets of coding problems tagged by company,
+  such as =liquidslr/leetcode-company-wise-problems= on GitHub, and show the ones for the job's
+  company.
+- *Interview experiences.* A scoped LLM web search for first-hand interview reports about the company
+  and role, returned with source links so the user can check each claim.
+- *Concept checklist.* An LLM-generated list of concepts to review, derived from the job description
+  and the resume's gaps.
+- *Quant puzzle corpora.* Puzzle and probability collections for trading firms.
+
+The first item needs a dataset importer and a company-name matcher. The second reuses the existing
+=run_agent= loop with web search and requires source URLs in the output.
+
+** UI pass
+
+- Adopt shadcn-svelte components.
+- A responsive card layout for narrow screens in place of the dense table.
+- Filters in a bottom sheet on mobile.
+- A command palette on =⌘K= for tab switching, sync and search.
+- An installable PWA.

@@ -1,0 +1,6 @@
+Jane Q. Engineer
+Staff Software Engineer
+
+- Built lock-free pub/sub in C++20/23 using std::jthread and std::atomic<T> with memory_order_acquire semantics
+- Cut tail latency 40% by fixing -Wstrict-aliasing violations
+- Shipped C# and Node.js SDKs — résumé available on request

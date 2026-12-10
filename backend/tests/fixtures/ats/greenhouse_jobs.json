@@ -1,0 +1,33 @@
+{
+  "jobs": [
+    {
+      "id": 4001,
+      "title": "Senior C++ Engineer, Low Latency (R12345)",
+      "updated_at": "2026-11-20T14:03:11-05:00",
+      "location": {
+        "name": "New York, NY"
+      },
+      "absolute_url": "https://boards.greenhouse.io/acme/jobs/4001?gh_src=abc123",
+      "content": "&lt;p&gt;Build our &lt;strong&gt;C++20&lt;/strong&gt; matching engine.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Rust and Python tooling&lt;/li&gt;&lt;li&gt;Kernel bypass with DPDK&lt;/li&gt;&lt;/ul&gt;&lt;div class=&quot;pay-range&quot;&gt;&lt;span&gt;$200,000&lt;/span&gt; &amp;mdash; &lt;span&gt;$250,000 USD&lt;/span&gt;&lt;/div&gt;&lt;p&gt;This is a hybrid role in New York.&lt;/p&gt;",
+      "metadata": [
+        {
+          "id": 1,
+          "name": "Pay Range",
+          "value": "$200,000 - $250,000",
+          "value_type": "short_text"
+        }
+      ]
+    },
+    {
+      "id": 4002,
+      "title": "Account Executive",
+      "updated_at": "2026-11-18T09:00:00-05:00",
+      "location": {
+        "name": "Remote - US"
+      },
+      "absolute_url": "https://boards.greenhouse.io/acme/jobs/4002",
+      "content": "&lt;p&gt;Sell things.&lt;/p&gt;",
+      "metadata": null
+    }
+  ]
+}

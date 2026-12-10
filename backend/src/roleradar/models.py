@@ -1,0 +1,214 @@
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {dict[str, Any]: JSON, list[str]: JSON, list[dict[str, Any]]: JSON}
+
+
+class AtsType(StrEnum):
+    greenhouse = "greenhouse"
+    ashby = "ashby"
+    lever = "lever"
+    custom = "custom"
+    hn = "hn"
+    builtin = "builtin"
+
+
+class VerifyStatus(StrEnum):
+    unverified = "unverified"
+    ok = "ok"
+    needs_discovery = "needs_discovery"
+    failed = "failed"
+
+
+class JobStatusValue(StrEnum):
+    unreviewed = "unreviewed"
+    saved = "saved"
+    applied = "applied"
+    dismissed = "dismissed"
+
+
+class Verdict(StrEnum):
+    strong_target = "Strong Target"
+    worth_applying = "Worth Applying"
+    stretch = "Stretch / Pivot"
+    skip = "Skip"
+
+
+class ProviderType(StrEnum):
+    local = "local"
+    openrouter = "openrouter"
+    anthropic = "anthropic"
+    openai = "openai"
+    venice = "venice"
+    claude_cli = "claude_cli"
+    codex_cli = "codex_cli"
+
+
+class WorkMode(StrEnum):
+    onsite = "onsite"
+    hybrid = "hybrid"
+    remote = "remote"
+    unknown = "unknown"
+
+
+class Resume(Base):
+    __tablename__ = "resumes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    label: Mapped[str] = mapped_column(String(120))
+    filename: Mapped[str] = mapped_column(String(255))
+    file_type: Mapped[str] = mapped_column(String(8))
+    file_path: Mapped[str] = mapped_column(String(512))
+    extracted_text: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    track_tags: Mapped[list[str]] = mapped_column(default=list)
+    standing_context: Mapped[str] = mapped_column(Text, default="")
+    tab_order: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Company(Base):
+    __tablename__ = "companies"
+    __table_args__ = (UniqueConstraint("ats_type", "slug", name="uq_company_board"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(100), index=True)
+    ats_type: Mapped[str] = mapped_column(String(20))
+    slug: Mapped[str | None] = mapped_column(String(200))
+    careers_url: Mapped[str | None] = mapped_column(String(512))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    verify_status: Mapped[str] = mapped_column(String(20), default=VerifyStatus.unverified)
+    verify_note: Mapped[str | None] = mapped_column(Text)
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_scraped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    __table_args__ = (UniqueConstraint("company_id", "normalized_title", "location", name="uq_job_identity"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int | None] = mapped_column(
+        ForeignKey("companies.id", ondelete="SET NULL"), index=True
+    )
+    company_name: Mapped[str] = mapped_column(String(200))
+    source: Mapped[str] = mapped_column(String(40))
+    external_id: Mapped[str | None] = mapped_column(String(200))
+    canonical_url: Mapped[str] = mapped_column(String(1024), unique=True)
+    title: Mapped[str] = mapped_column(String(300))
+    normalized_title: Mapped[str] = mapped_column(String(300))
+    location: Mapped[str] = mapped_column(String(300), default="")
+    work_mode: Mapped[str] = mapped_column(String(10), default=WorkMode.unknown)
+    salary_text: Mapped[str | None] = mapped_column(Text)
+    salary_min: Mapped[int | None] = mapped_column(Integer)
+    salary_max: Mapped[int | None] = mapped_column(Integer)
+    tech_keywords: Mapped[list[str]] = mapped_column(default=list)
+    description: Mapped[str] = mapped_column(Text, default="")
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    prefilter_passed: Mapped[bool] = mapped_column(Boolean, default=True)
+    prefilter_reason: Mapped[str | None] = mapped_column(String(200))
+    prefilter_override: Mapped[bool] = mapped_column(Boolean, default=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class JobStatus(Base):
+    __tablename__ = "job_status"
+
+    resume_id: Mapped[int] = mapped_column(ForeignKey("resumes.id", ondelete="CASCADE"), primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(12), default=JobStatusValue.unreviewed)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Ranking(Base):
+    __tablename__ = "rankings"
+    __table_args__ = (
+        UniqueConstraint(
+            "resume_id", "job_id", "resume_hash", "job_hash", "provider", "model", name="uq_ranking_cache"
+        ),
+        Index("ix_ranking_resume_job", "resume_id", "job_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    resume_id: Mapped[int] = mapped_column(ForeignKey("resumes.id", ondelete="CASCADE"))
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
+    resume_hash: Mapped[str] = mapped_column(String(64))
+    job_hash: Mapped[str] = mapped_column(String(64))
+    provider: Mapped[str] = mapped_column(String(20))
+    model: Mapped[str] = mapped_column(String(200))
+    fit_score: Mapped[int] = mapped_column(Integer)
+    verdict: Mapped[str] = mapped_column(String(20))
+    comp_reality_check: Mapped[str] = mapped_column(Text, default="")
+    comp_viability: Mapped[float | None] = mapped_column(Float)
+    why_it_fits_this_resume: Mapped[str] = mapped_column(Text, default="")
+    buzzword_decode: Mapped[list[dict[str, Any]]] = mapped_column(default=list)
+    missing_or_watchouts: Mapped[list[str]] = mapped_column(default=list)
+    raw: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Provider(Base):
+    __tablename__ = "providers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    type: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(120))
+    base_url: Mapped[str | None] = mapped_column(String(512))
+    api_key_enc: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(String(200))
+    web_search: Mapped[bool] = mapped_column(Boolean, default=False)
+    timeout_s: Mapped[int] = mapped_column(Integer, default=120)
+    concurrency: Mapped[int] = mapped_column(Integer, default=4)
+    extra: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean)
+    last_test_message: Mapped[str | None] = mapped_column(Text)
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(default=dict)
+
+
+class SyncRun(Base):
+    __tablename__ = "sync_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    status: Mapped[str] = mapped_column(String(12), default="running")
+    phase: Mapped[str] = mapped_column(String(20), default="queued")
+    options: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    progress_done: Mapped[int] = mapped_column(Integer, default=0)
+    progress_total: Mapped[int] = mapped_column(Integer, default=0)
+    stats: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    log: Mapped[list[str]] = mapped_column(default=list)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

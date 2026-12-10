@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Careers</title>
+<item><title>Platform Engineer</title><link>https://careers.example.com/rss/1</link><guid>rss-1</guid><description>&lt;p&gt;Run Kafka clusters.&lt;/p&gt;</description></item>
+<item><title>Backend Developer</title><link>https://careers.example.com/rss/2</link><guid>rss-2</guid><description>Go services</description></item>
+</channel></rss>

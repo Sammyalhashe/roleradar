@@ -1,0 +1,51 @@
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from roleradar import db, secrets_store
+from roleradar.api import companies, jobs, providers, resumes, sync, system
+from roleradar.config import get_settings
+from roleradar.sync import orchestrator
+from roleradar.tls import use_system_trust_store
+
+FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    logging.basicConfig(level=logging.INFO)
+    use_system_trust_store()
+    db.init_engine()
+    await db.create_all()
+    secrets_store.warn_if_plaintext()
+    await orchestrator.recover_interrupted()
+    await orchestrator.on_startup()
+    yield
+
+
+def create_app(frontend_dist: Path | None = None) -> FastAPI:
+    app = FastAPI(title="RoleRadar", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=get_settings().allowed_host_list)
+    for module in (system, resumes, jobs, companies, providers, sync):
+        app.include_router(module.router)
+
+    dist = frontend_dist or Path(__import__("os").environ.get("ROLERADAR_FRONTEND_DIST", FRONTEND_DIST))
+    if (dist / "index.html").exists():
+        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+        @app.get("/{path:path}", include_in_schema=False)
+        async def spa(path: str) -> FileResponse:
+            candidate = dist / path
+            if path and candidate.is_file() and dist in candidate.resolve().parents:
+                return FileResponse(candidate)
+            return FileResponse(dist / "index.html")
+
+    return app
+
+
+app = create_app()

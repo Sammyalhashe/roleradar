@@ -1,0 +1,207 @@
+import re
+import time
+from pathlib import Path
+
+import httpx
+from playwright.sync_api import Locator, Page, expect
+
+from mock_server import API_KEY, DISCOVERED_TITLE, MODEL, MockWorld
+
+TRADING_LABEL = "Low-Latency Trading"
+CRYPTO_LABEL = "Crypto Infra"
+TRADING_TOP_TITLE = "Senior C++ Low-Latency Trading Engineer"
+CRYPTO_TOP_TITLE = "Senior Rust Engineer, Solana Validator"
+INTERN_TITLE = "Software Engineer Intern"
+TRADING_RESUME = (
+    "# Alex Trader\n\nSenior C++ engineer building low-latency trading systems.\n\n"
+    "- C++20/23 lock-free queues and kernel bypass networking\n"
+    "- Market data feed handlers with microsecond latency\n"
+)
+CRYPTO_RESUME = (
+    "Sam Chain\n\nBlockchain infrastructure engineer.\n"
+    "Rust, Solana validator internals, consensus protocols, crypto and DeFi infrastructure.\n"
+)
+SYNC_TIMEOUT_MS = 60_000
+
+
+def tab(page: Page, label: str) -> Locator:
+    return page.get_by_test_id("resume-tab").filter(has_text=label)
+
+
+def select_tab(page: Page, label: str) -> None:
+    tab(page, label).click()
+    expect(tab(page, label)).to_have_attribute("aria-selected", "true")
+
+
+def job_titles(page: Page) -> list[str]:
+    return page.get_by_test_id("job-title").all_inner_texts()
+
+
+def configure_local_provider(page: Page, mock_url: str) -> None:
+    page.get_by_test_id("onboarding-setup-btn").click()
+    page.get_by_test_id("provider-type").select_option("local")
+    page.get_by_test_id("provider-name").fill("E2E Mock")
+    page.get_by_test_id("provider-base-url").fill(f"{mock_url}/v1")
+    page.get_by_test_id("provider-model").fill(MODEL)
+    result = page.get_by_test_id("provider-test-result")
+
+    page.get_by_test_id("provider-api-key").fill("wrong-key")
+    page.get_by_test_id("provider-test-btn").click()
+    expect(result).to_contain_text("Failed")
+    expect(result).to_contain_text("401")
+
+    page.get_by_test_id("provider-api-key").fill(API_KEY)
+    page.get_by_test_id("provider-test-btn").click()
+    expect(result).to_contain_text("Connected (OK)")
+
+    page.get_by_test_id("provider-save-btn").click()
+    page.get_by_test_id("provider-modal-close").click()
+    expect(page.get_by_test_id("ai-onboarding")).to_have_count(0)
+
+
+def upload_resume(page: Page, path: Path, label: str, tags: str) -> None:
+    page.get_by_test_id("upload-resume-btn").click()
+    page.get_by_test_id("resume-file-input").set_input_files(str(path))
+    page.get_by_test_id("resume-label-input").fill(label)
+    page.get_by_test_id("resume-tags-input").fill(tags)
+    page.get_by_test_id("resume-upload-submit").click()
+    expect(tab(page, label)).to_have_attribute("aria-selected", "true")
+
+
+def open_first_job(page: Page) -> str:
+    row = page.get_by_test_id("job-row").first
+    title = row.get_by_test_id("job-title").inner_text()
+    row.click()
+    expect(page.get_by_test_id("job-drawer")).to_be_visible()
+    return title
+
+
+def close_drawer(page: Page) -> None:
+    page.get_by_test_id("job-drawer-close").click()
+    expect(page.get_by_test_id("job-drawer")).to_have_count(0)
+
+
+def test_two_resumes_rank_independently_and_state_persists(
+    page: Page, app_url: str, mock_world: MockWorld, tmp_path: Path, artifacts_dir: Path
+) -> None:
+    trading_file, crypto_file = tmp_path / "trading.md", tmp_path / "crypto.txt"
+    trading_file.write_text(TRADING_RESUME)
+    crypto_file.write_text(CRYPTO_RESUME)
+
+    page.goto(app_url)
+    expect(page.get_by_test_id("ai-onboarding")).to_be_visible()
+
+    configure_local_provider(page, mock_world.url)
+    upload_resume(page, trading_file, TRADING_LABEL, "trading, c++")
+    upload_resume(page, crypto_file, CRYPTO_LABEL, "crypto, rust")
+
+    page.get_by_test_id("sync-btn").click()
+    expect(page.get_by_test_id("sync-status")).to_have_text(re.compile("^done"), timeout=SYNC_TIMEOUT_MS)
+
+    select_tab(page, TRADING_LABEL)
+    expect(page.get_by_test_id("job-title").first).to_have_text(TRADING_TOP_TITLE)
+    trading_titles = job_titles(page)
+    assert trading_titles[0] == TRADING_TOP_TITLE
+    assert INTERN_TITLE not in trading_titles
+    assert DISCOVERED_TITLE in trading_titles
+    page.screenshot(path=artifacts_dir / "tab-low-latency-trading.png")
+    assert open_first_job(page) == TRADING_TOP_TITLE
+    expect(page.get_by_test_id("job-why-fits")).to_contain_text(TRADING_LABEL)
+    expect(page.get_by_test_id("job-comp-check")).to_contain_text(TRADING_TOP_TITLE)
+    expect(page.get_by_test_id("job-buzzwords")).to_contain_text("fast-paced")
+    expect(page.get_by_test_id("job-apply-link")).to_have_attribute("href", re.compile("greenhouse"))
+    page.get_by_test_id("job-status-saved").click()
+    expect(page.get_by_test_id("job-status-saved")).to_have_attribute("aria-pressed", "true")
+    close_drawer(page)
+
+    select_tab(page, CRYPTO_LABEL)
+    expect(page.get_by_test_id("job-title").first).to_have_text(CRYPTO_TOP_TITLE)
+    crypto_titles = job_titles(page)
+    assert crypto_titles[0] == CRYPTO_TOP_TITLE
+    assert crypto_titles != trading_titles
+    assert sorted(crypto_titles) == sorted(trading_titles)
+    assert INTERN_TITLE not in crypto_titles
+    page.screenshot(path=artifacts_dir / "tab-crypto-infra.png")
+    assert open_first_job(page) == CRYPTO_TOP_TITLE
+    expect(page.get_by_test_id("job-why-fits")).to_contain_text(CRYPTO_LABEL)
+    expect(page.get_by_test_id("job-why-fits")).not_to_contain_text(TRADING_LABEL)
+    close_drawer(page)
+
+    page.get_by_test_id("filter-status-saved").check()
+    expect(page.get_by_test_id("job-row")).to_have_count(0)
+    page.get_by_test_id("filter-status-saved").uncheck()
+    expect(page.get_by_test_id("job-row").first).to_be_visible()
+
+    select_tab(page, TRADING_LABEL)
+    page.get_by_test_id("filter-status-saved").check()
+    expect(page.get_by_test_id("job-row")).to_have_count(1)
+    expect(page.get_by_test_id("job-title")).to_have_text(TRADING_TOP_TITLE)
+
+    page.reload()
+    expect(tab(page, TRADING_LABEL)).to_have_attribute("aria-selected", "true")
+    expect(page.get_by_test_id("filter-status-saved")).to_be_checked()
+    expect(page.get_by_test_id("job-row")).to_have_count(1)
+    expect(page.get_by_test_id("job-title")).to_have_text(TRADING_TOP_TITLE)
+    expect(page.get_by_test_id("job-verdict")).to_have_text("Strong Target")
+
+    page.get_by_test_id("filter-status-saved").uncheck()
+    expect(page.get_by_test_id("job-row")).to_have_count(len(trading_titles))
+    assert job_titles(page) == trading_titles
+
+    assert_ranking_requests(mock_world, {TRADING_LABEL: "kernel bypass", CRYPTO_LABEL: "Solana validator"})
+
+
+def assert_ranking_requests(world: MockWorld, distinctive_phrase_by_label: dict[str, str]) -> None:
+    ranking_calls = world.calls_of("ranking")
+    assert ranking_calls
+    assert {c.authorization for c in ranking_calls} == {f"Bearer {API_KEY}"}
+    assert INTERN_TITLE not in {c.job_title for c in ranking_calls}
+    for label, phrase in distinctive_phrase_by_label.items():
+        sent = [c for c in ranking_calls if c.resume_label == label]
+        assert sent, f"no ranking requests for {label}"
+        assert all(phrase in c.resume_text for c in sent)
+        others = [p for other, p in distinctive_phrase_by_label.items() if other != label]
+        assert not any(p in c.resume_text for c in sent for p in others)
+
+
+def wait_for_sync(base_url: str) -> dict:
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        run = httpx.get(f"{base_url}/api/sync/latest", timeout=5).json()
+        if run and run["status"] != "running":
+            return run
+        time.sleep(0.3)
+    raise TimeoutError("sync did not finish")
+
+
+def test_sync_surfaces_ai_discovered_role(api_app_url: str, mock_world: MockWorld) -> None:
+    api = httpx.Client(base_url=api_app_url, timeout=10)
+    api.post(
+        "/api/providers",
+        json={
+            "type": "local",
+            "name": "E2E Mock",
+            "base_url": f"{mock_world.url}/v1",
+            "model": MODEL,
+            "api_key": API_KEY,
+        },
+    ).raise_for_status()
+    resume = api.post(
+        "/api/resumes",
+        files={"file": ("api.txt", b"Rust and Solana validator engineer", "text/plain")},
+        data={"label": "API Resume"},
+    )
+    resume.raise_for_status()
+    resume_id = resume.json()["id"]
+
+    api.post("/api/sync", json={"scrape": True, "discover": True, "rank": True}).raise_for_status()
+    run = wait_for_sync(api_app_url)
+    assert run["status"] == "succeeded", run
+    assert run["stats"].get("discovered_jobs") == 1
+
+    jobs = api.get(f"/api/resumes/{resume_id}/jobs").json()["items"]
+    discovered = [j for j in jobs if j["source"] == "ai_discovery"]
+    assert [j["title"] for j in discovered] == [DISCOVERED_TITLE]
+    assert discovered[0]["canonical_url"].startswith(mock_world.url)
+    assert discovered[0]["ranking"] is not None
+    assert {c.authorization for c in mock_world.calls_of("discovery")} == {f"Bearer {API_KEY}"}

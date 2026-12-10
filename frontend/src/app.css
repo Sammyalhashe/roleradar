@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-zinc-50 text-sm text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+@layer components {
+  .input {
+    @apply w-full rounded border border-zinc-300 bg-white px-2 py-1 text-sm outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900;
+  }
+  .btn {
+    @apply rounded border border-zinc-300 bg-white px-2.5 py-1 text-sm font-medium hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800;
+  }
+  .btn-primary {
+    @apply rounded border border-sky-600 bg-sky-600 px-2.5 py-1 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50;
+  }
+  .btn-danger {
+    @apply rounded border border-red-600 px-2.5 py-1 text-sm font-medium text-red-600 hover:bg-red-600 hover:text-white disabled:opacity-50 dark:text-red-400;
+  }
+  .label {
+    @apply mb-0.5 block font-mono text-[11px] uppercase tracking-wide text-zinc-500 dark:text-zinc-400;
+  }
+  .chip {
+    @apply inline-block rounded bg-zinc-200 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300;
+  }
+}

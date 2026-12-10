@@ -1,0 +1,41 @@
+import asyncio
+import logging
+
+import httpx
+
+from roleradar.config import get_settings
+from roleradar.tls import use_system_trust_store
+
+log = logging.getLogger("roleradar.scheduler")
+
+
+async def _interval_minutes(client: httpx.AsyncClient) -> int:
+    try:
+        resp = await client.get("/api/settings")
+        resp.raise_for_status()
+        return int(resp.json().get("sync_interval_minutes") or 0)
+    except httpx.HTTPError as e:
+        log.warning("settings unavailable: %s", e)
+        return 0
+
+
+async def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    use_system_trust_store()
+    settings = get_settings()
+    async with httpx.AsyncClient(base_url=settings.api_base_for_scheduler, timeout=30) as client:
+        while True:
+            minutes = settings.sync_interval_minutes or await _interval_minutes(client)
+            if minutes <= 0:
+                await asyncio.sleep(60)
+                continue
+            await asyncio.sleep(minutes * 60)
+            try:
+                resp = await client.post("/api/sync", json={})
+                log.info("scheduled sync -> %s", resp.status_code)
+            except httpx.HTTPError as e:
+                log.warning("scheduled sync failed: %s", e)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

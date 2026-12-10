@@ -1,0 +1,17 @@
+.devenv*
+.direnv/
+devenv.local.nix
+.pre-commit-config.yaml
+data/
+!data/.gitkeep
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+frontend/dist/
+test-results/
+playwright-report/
+.env
+e2e/artifacts/

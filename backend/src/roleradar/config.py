@@ -1,0 +1,51 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="ROLERADAR_", env_file=".env", extra="ignore")
+
+    data_dir: Path = Path("./data")
+    secret_key: str | None = None
+    cli_providers: str = ""
+    claude_bin: str | None = None
+    codex_bin: str | None = None
+    allowed_hosts: str = "*"
+    sync_interval_minutes: int = 0
+    api_base_for_scheduler: str = "http://127.0.0.1:8420"
+    skip_seed_verification: bool = False
+    seed_watchlist: bool = True
+    default_standing_context: str = (
+        "Senior software engineer. Describe your current compensation, target locations and work modes, "
+        "and core strengths here; the ranker uses it to judge fit and pay."
+    )
+    default_comp_baseline: int = 200_000
+
+    greenhouse_base: str = "https://boards-api.greenhouse.io"
+    ashby_base: str = "https://api.ashbyhq.com"
+    lever_base: str = "https://api.lever.co"
+    hn_algolia_base: str = "https://hn.algolia.com"
+    builtin_base: str = "https://builtin.com"
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "roleradar.db"
+
+    @property
+    def resume_dir(self) -> Path:
+        return self.data_dir / "resumes"
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()] or ["*"]
+
+    @property
+    def enabled_cli_providers(self) -> set[str]:
+        return {p.strip() for p in self.cli_providers.split(",") if p.strip()}
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

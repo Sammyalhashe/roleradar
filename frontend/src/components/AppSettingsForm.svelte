@@ -1,0 +1,80 @@
+<script lang="ts">
+  import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query'
+  import { api } from '../api/client'
+  import type { AppSettings } from '../api/types'
+  import { queryKeys } from '../lib/queries'
+
+  const client = useQueryClient()
+  const settings = createQuery(() => ({ queryKey: queryKeys.settings, queryFn: api.settings }))
+
+  let draft = $state<AppSettings | null>(null)
+  let patternsText = $state('')
+
+  $effect(() => {
+    if (settings.data && !draft) {
+      draft = { ...settings.data }
+      patternsText = (settings.data.prefilter_exclude_title_patterns ?? []).join('\n')
+    }
+  })
+
+  const save = createMutation(() => ({
+    mutationFn: (current: AppSettings) =>
+      api.saveSettings({
+        ...current,
+        searxng_url: current.searxng_url?.trim() || null,
+        prefilter_exclude_title_patterns: patternsText
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean),
+      }),
+    onSuccess: (saved) => client.setQueryData(queryKeys.settings, saved),
+  }))
+</script>
+
+<section>
+  <h3 class="mb-2 font-mono text-sm font-semibold">App settings</h3>
+  {#if draft}
+    <form
+      class="grid grid-cols-2 gap-3"
+      onsubmit={(event) => {
+        event.preventDefault()
+        if (draft) save.mutate(draft)
+      }}
+    >
+      <div class="col-span-2">
+        <label class="label" for="set-searxng">SearXNG URL</label>
+        <input id="set-searxng" class="input font-mono" placeholder="http://localhost:8080" bind:value={draft.searxng_url} />
+      </div>
+      <div>
+        <label class="label" for="set-comp">Comp baseline (USD)</label>
+        <input id="set-comp" class="input" type="number" min="0" bind:value={draft.comp_baseline} />
+      </div>
+      <div>
+        <label class="label" for="set-interval">Sync interval (minutes)</label>
+        <input id="set-interval" class="input" type="number" min="0" bind:value={draft.sync_interval_minutes} />
+      </div>
+      <div>
+        <label class="label" for="set-max-rank">Max jobs ranked per sync</label>
+        <input id="set-max-rank" class="input" type="number" min="0" bind:value={draft.max_rank_per_sync} />
+      </div>
+      <div class="flex flex-col justify-end gap-1">
+        <label class="flex items-center gap-2"><input type="checkbox" bind:checked={draft.prefilter_enabled} /> Title prefilter</label>
+        <label class="flex items-center gap-2"><input type="checkbox" bind:checked={draft.prefilter_require_engineering} /> Require engineering role</label>
+        <label class="flex items-center gap-2"><input type="checkbox" bind:checked={draft.discovery_enabled} /> AI company discovery</label>
+      </div>
+      <div class="col-span-2">
+        <label class="label" for="set-patterns">Exclude title patterns (one per line)</label>
+        <textarea id="set-patterns" class="input h-24 font-mono text-xs" bind:value={patternsText}></textarea>
+      </div>
+      <div class="col-span-2 flex items-center justify-end gap-2">
+        {#if save.isSuccess}<span class="text-xs text-emerald-500">Saved.</span>{/if}
+        {#if save.error}<span class="text-red-500" role="alert">{save.error.message}</span>{/if}
+        <button type="submit" class="btn-primary" disabled={save.isPending}>Save settings</button>
+      </div>
+    </form>
+  {:else if settings.isError}
+    <p class="text-red-500" role="alert">{settings.error.message}</p>
+  {:else}
+    <p class="font-mono text-zinc-500">loading…</p>
+  {/if}
+</section>

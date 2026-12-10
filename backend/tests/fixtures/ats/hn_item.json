@@ -1,0 +1,43 @@
+{
+  "id": 900002,
+  "type": "story",
+  "title": "Ask HN: Who is hiring? (December 2026)",
+  "children": [
+    {
+      "id": 901,
+      "author": "a",
+      "created_at_i": 1764700000,
+      "text": "Acme Trading | Senior C++ Engineer | New York, NY | ONSITE | $200k-$250k<p>We build low latency trading systems in C++20 and <a href=\"https://acme.example/jobs\" rel=\"nofollow\">https:&#x2F;&#x2F;acme.example&#x2F;jobs</a>.",
+      "children": []
+    },
+    {
+      "id": 902,
+      "author": "b",
+      "created_at_i": 1764700100,
+      "text": "Foo Corp | Marketing Manager | Remote<p>Grow our brand.",
+      "children": []
+    },
+    {
+      "id": 903,
+      "author": "c",
+      "created_at_i": 1764700200,
+      "text": "Rustly | Staff Infra Engineer | Remote (US) | Rust, Kubernetes<p>Distributed storage.",
+      "children": []
+    },
+    {
+      "id": 904,
+      "author": "d",
+      "created_at_i": 1764700300,
+      "text": "Just a comment without a header format at all",
+      "children": []
+    },
+    {
+      "id": 905,
+      "author": "e",
+      "created_at_i": 1764700400,
+      "text": null,
+      "deleted": true,
+      "children": []
+    }
+  ]
+}

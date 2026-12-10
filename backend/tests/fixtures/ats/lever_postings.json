@@ -1,0 +1,46 @@
+[
+  {
+    "id": "lv-1",
+    "text": "Systems Engineer (Rust)",
+    "hostedUrl": "https://jobs.lever.co/acme/lv-1?lever-source=Linkedin",
+    "createdAt": 1763000000000,
+    "categories": {
+      "location": "San Francisco, CA",
+      "commitment": "Full-time",
+      "team": "Eng"
+    },
+    "workplaceType": "onsite",
+    "descriptionPlain": "Write Rust for storage systems.",
+    "lists": [
+      {
+        "text": "Requirements",
+        "content": "<li>5+ years Rust</li><li>Linux kernel</li>"
+      }
+    ],
+    "additionalPlain": "We are an equal opportunity employer.",
+    "salaryRange": {
+      "currency": "USD",
+      "interval": "per-year-salary",
+      "min": 180000,
+      "max": 220000
+    }
+  },
+  {
+    "id": "lv-2",
+    "text": "Contract Engineer",
+    "hostedUrl": "https://jobs.lever.co/acme/lv-2",
+    "createdAt": 1763100000000,
+    "categories": {
+      "location": "Remote"
+    },
+    "workplaceType": "remote",
+    "descriptionPlain": "Short contract.",
+    "lists": [],
+    "salaryRange": {
+      "currency": "USD",
+      "interval": "per-hour-wage",
+      "min": 80,
+      "max": 100
+    }
+  }
+]

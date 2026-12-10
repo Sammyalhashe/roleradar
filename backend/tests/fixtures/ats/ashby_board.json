@@ -1,0 +1,42 @@
+{
+  "apiVersion": "1",
+  "jobs": [
+    {
+      "id": "a1b2c3",
+      "title": "Staff Software Engineer, Infrastructure",
+      "location": "New York",
+      "isRemote": false,
+      "workplaceType": "Hybrid",
+      "isListed": true,
+      "publishedAt": "2026-11-15T12:00:00.000+00:00",
+      "jobUrl": "https://jobs.ashbyhq.com/acme/a1b2c3?utm_source=x",
+      "descriptionHtml": "<p>Work on Kubernetes and Go services. Rust a plus.</p>",
+      "descriptionPlain": "Work on Kubernetes and Go services. Rust a plus.",
+      "compensation": {
+        "compensationTierSummary": "$220K \u2013 $300K \u2022 Offers Equity"
+      }
+    },
+    {
+      "id": "d4e5f6",
+      "title": "Research Engineer",
+      "location": "Remote",
+      "isRemote": true,
+      "workplaceType": "Remote",
+      "isListed": true,
+      "publishedAt": "2026-11-10T12:00:00.000+00:00",
+      "jobUrl": "https://jobs.ashbyhq.com/acme/d4e5f6",
+      "descriptionHtml": "<p>CUDA kernels and PyTorch.</p>",
+      "compensation": {
+        "compensationTierSummary": null
+      }
+    },
+    {
+      "id": "zzz",
+      "title": "Hidden Role",
+      "location": "x",
+      "isListed": false,
+      "jobUrl": "https://jobs.ashbyhq.com/acme/zzz",
+      "descriptionHtml": ""
+    }
+  ]
+}

@@ -1,0 +1,176 @@
+import type {
+  AppSettings,
+  AppStatus,
+  CompanyCreate,
+  CompanyOut,
+  CompanyUpdate,
+  ConnectionTestResult,
+  JobCompare,
+  JobDetail,
+  JobList,
+  JobSort,
+  JobStatus,
+  ProviderCreate,
+  ProviderOut,
+  ProviderTypeInfo,
+  ProviderUpdate,
+  ResumeDefaults,
+  ResumeOut,
+  ResumeUpdate,
+  SyncRequest,
+  SyncRun,
+  WorkMode,
+} from './types'
+
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+export const LOCATION_SCOPES = ['any', 'nyc_or_remote', 'nyc', 'remote'] as const
+export type LocationScope = (typeof LOCATION_SCOPES)[number]
+
+export interface JobsQuery {
+  sort: JobSort
+  status: JobStatus[]
+  workModes: WorkMode[]
+  categories: string[]
+  minScore: number | null
+  text: string
+  includeExcluded: boolean
+  locationScope: LocationScope
+}
+
+export function buildJobsQuery(query: JobsQuery): string {
+  const params = new URLSearchParams()
+  params.set('sort', query.sort)
+  query.status.forEach((value) => params.append('status', value))
+  query.workModes.forEach((value) => params.append('work_mode', value))
+  query.categories.forEach((value) => params.append('category', value))
+  if (query.minScore !== null) params.set('min_score', String(query.minScore))
+  const text = query.text.trim()
+  if (text) params.set('q', text)
+  if (query.includeExcluded) params.set('include_excluded', 'true')
+  if (query.locationScope !== 'any') params.set('location_scope', query.locationScope)
+  return params.toString()
+}
+
+async function errorMessage(response: Response): Promise<string> {
+  const fallback = `${response.status} ${response.statusText}`.trim()
+  try {
+    const body: unknown = await response.json()
+    if (typeof body === 'object' && body !== null && 'detail' in body) {
+      const { detail } = body as { detail: unknown }
+      if (typeof detail === 'string') return detail
+      if (Array.isArray(detail)) {
+        return detail
+          .map((item) => (typeof item === 'object' && item && 'msg' in item ? String(item.msg) : String(item)))
+          .join('; ')
+      }
+    }
+  } catch {
+    // body was not JSON; fall back to the status line
+  }
+  return fallback
+}
+
+interface RequestOptions {
+  json?: unknown
+  form?: FormData
+}
+
+async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+  const init: RequestInit = { method }
+  if (options.form) {
+    init.body = options.form
+  } else if (options.json !== undefined) {
+    init.headers = { 'Content-Type': 'application/json' }
+    init.body = JSON.stringify(options.json)
+  }
+  const response = await fetch(path, init)
+  if (!response.ok) throw new ApiError(response.status, await errorMessage(response))
+  if (response.status === 204) return undefined as T
+  return (await response.json()) as T
+}
+
+export interface ResumeUploadFields {
+  file: File
+  label: string
+  trackTags: string[]
+  standingContext: string
+}
+
+function resumeUploadForm(fields: ResumeUploadFields): FormData {
+  const form = new FormData()
+  form.append('file', fields.file)
+  form.append('label', fields.label)
+  form.append('track_tags', JSON.stringify(fields.trackTags))
+  form.append('standing_context', fields.standingContext)
+  return form
+}
+
+const jobPath = (resumeId: number, jobId: number) => `/api/resumes/${resumeId}/jobs/${jobId}`
+
+export const api = {
+  status: () => request<AppStatus>('GET', '/api/status'),
+
+  settings: () => request<AppSettings>('GET', '/api/settings'),
+  saveSettings: (settings: AppSettings) => request<AppSettings>('PUT', '/api/settings', { json: settings }),
+
+  resumeDefaults: () => request<ResumeDefaults>('GET', '/api/resumes/defaults'),
+  resumes: () => request<ResumeOut[]>('GET', '/api/resumes'),
+  uploadResume: (fields: ResumeUploadFields) =>
+    request<ResumeOut>('POST', '/api/resumes', { form: resumeUploadForm(fields) }),
+  updateResume: (id: number, patch: ResumeUpdate) =>
+    request<ResumeOut>('PATCH', `/api/resumes/${id}`, { json: patch }),
+  replaceResumeFile: (id: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<ResumeOut>('PUT', `/api/resumes/${id}/file`, { form })
+  },
+  deleteResume: (id: number) => request<void>('DELETE', `/api/resumes/${id}`),
+  reorderResumes: (resumeIds: number[]) =>
+    request<ResumeOut[]>('POST', '/api/resumes/reorder', { json: { resume_ids: resumeIds } }),
+
+  jobs: (resumeId: number, query: JobsQuery) =>
+    request<JobList>('GET', `/api/resumes/${resumeId}/jobs?${buildJobsQuery(query)}`),
+  job: (resumeId: number, jobId: number) => request<JobDetail>('GET', jobPath(resumeId, jobId)),
+  setJobStatus: (resumeId: number, jobId: number, status: JobStatus) =>
+    request<JobDetail>('PUT', `${jobPath(resumeId, jobId)}/status`, { json: { status } }),
+  rescoreJob: (resumeId: number, jobId: number) =>
+    request<JobDetail>('POST', `${jobPath(resumeId, jobId)}/rescore`),
+  compareJob: (jobId: number, a: number, b: number) =>
+    request<JobCompare>('GET', `/api/jobs/${jobId}/compare?a=${a}&b=${b}`),
+  overridePrefilter: (jobId: number, override: boolean) =>
+    request<void>('PUT', `/api/jobs/${jobId}/prefilter-override`, { json: { override } }),
+
+  companies: () => request<CompanyOut[]>('GET', '/api/companies'),
+  createCompany: (company: CompanyCreate) => request<CompanyOut>('POST', '/api/companies', { json: company }),
+  updateCompany: (id: number, patch: CompanyUpdate) =>
+    request<CompanyOut>('PATCH', `/api/companies/${id}`, { json: patch }),
+  deleteCompany: (id: number) => request<void>('DELETE', `/api/companies/${id}`),
+  verifyCompanies: (ids: number[] | null = null) =>
+    request<Record<string, number>>('POST', '/api/companies/verify', { json: ids }),
+
+  providerTypes: () => request<ProviderTypeInfo[]>('GET', '/api/providers/types'),
+  providers: () => request<ProviderOut[]>('GET', '/api/providers'),
+  createProvider: (provider: ProviderCreate) =>
+    request<ProviderOut>('POST', '/api/providers', { json: provider }),
+  updateProvider: (id: number, patch: ProviderUpdate) =>
+    request<ProviderOut>('PATCH', `/api/providers/${id}`, { json: patch }),
+  deleteProvider: (id: number) => request<void>('DELETE', `/api/providers/${id}`),
+  activateProvider: (id: number) => request<ProviderOut>('POST', `/api/providers/${id}/activate`),
+  testSavedProvider: (id: number) =>
+    request<ConnectionTestResult>('POST', `/api/providers/${id}/test`),
+  testUnsavedProvider: (provider: ProviderCreate) =>
+    request<ConnectionTestResult>('POST', '/api/providers/test', { json: provider }),
+
+  startSync: (body: SyncRequest) => request<SyncRun>('POST', '/api/sync', { json: body }),
+  latestSync: () => request<SyncRun | null>('GET', '/api/sync/latest'),
+  cancelSync: (runId: number) => request<SyncRun>('POST', `/api/sync/${runId}/cancel`),
+}

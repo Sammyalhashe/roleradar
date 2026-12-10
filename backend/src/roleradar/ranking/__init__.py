@@ -1,0 +1,209 @@
+"""Per-resume ranking cached by (resume_id, job_id, profile hash, job hash, provider, model)."""
+
+import asyncio
+import hashlib
+import json
+import re
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from roleradar.ai.providers import LLMProvider
+from roleradar.models import Job, Ranking, Resume, Verdict, utcnow
+from roleradar.ranking.prompt import RANKING_SCHEMA, SYSTEM_PROMPT, build_user_prompt
+from roleradar.schemas import RankingResult
+
+ProgressCallback = Callable[[bool, Job, str | None], Awaitable[None]]
+
+
+PROMPT_VERSION = "1"
+
+
+class RankingError(Exception):
+    pass
+
+
+def profile_hash(resume: Resume, comp_baseline: int) -> str:
+    """Hash of every resume-side prompt input, so editing context/tags/baseline invalidates rankings."""
+    payload = [
+        PROMPT_VERSION,
+        resume.extracted_text,
+        resume.label,
+        sorted(resume.track_tags or []),
+        resume.standing_context,
+        comp_baseline,
+    ]
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
+async def _cached(
+    session: AsyncSession, resume: Resume, job: Job, provider: LLMProvider, resume_hash: str
+) -> Ranking | None:
+    query = select(Ranking).where(
+        Ranking.resume_id == resume.id,
+        Ranking.job_id == job.id,
+        Ranking.resume_hash == resume_hash,
+        Ranking.job_hash == job.content_hash,
+        Ranking.provider == provider.config.type,
+        Ranking.model == provider.config.model,
+    )
+    return (await session.execute(query)).scalars().first()
+
+
+async def rank_job(
+    session: AsyncSession,
+    provider: LLMProvider,
+    resume: Resume,
+    job: Job,
+    comp_baseline: int,
+    force: bool = False,
+) -> Ranking:
+    """Return the cached Ranking (unless force) or call the LLM, validate as schemas.RankingResult
+    (with a repair fallback), persist, commit and return it. Raises RankingError on unrecoverable failure."""
+    resume_hash = profile_hash(resume, comp_baseline)
+    existing = await _cached(session, resume, job, provider, resume_hash)
+    if existing is not None and not force:
+        return existing
+    try:
+        raw = await provider.complete_json(
+            SYSTEM_PROMPT, build_user_prompt(resume, job, comp_baseline), RANKING_SCHEMA
+        )
+    except Exception as e:  # noqa: BLE001 - any provider failure is a ranking failure for the caller
+        raise RankingError(f"{type(e).__name__}: {e}") from e
+    result = coerce_ranking(raw)
+
+    row = existing or Ranking(
+        resume_hash=resume_hash,
+        job_hash=job.content_hash,
+        provider=provider.config.type,
+        model=provider.config.model,
+    )
+    row.resume_id, row.job_id = resume.id, job.id
+    row.fit_score, row.verdict = result.fit_score, result.verdict.value
+    row.comp_reality_check, row.comp_viability = result.comp_reality_check, result.comp_viability
+    row.why_it_fits_this_resume = result.why_it_fits_this_resume
+    row.buzzword_decode = [b.model_dump() for b in result.buzzword_decode]
+    row.missing_or_watchouts = list(result.missing_or_watchouts)
+    row.raw = raw
+    row.created_at = utcnow()
+    session.add(row)
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        winner = await _cached(session, resume, job, provider, resume_hash)
+        if winner is None:
+            raise
+        return winner
+    return row
+
+
+async def rank_many(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    provider: LLMProvider,
+    resume: Resume,
+    jobs: Sequence[Job],
+    comp_baseline: int,
+    on_progress: ProgressCallback | None = None,
+) -> list[Ranking]:
+    """Rank jobs with bounded concurrency; per-job failures are reported via on_progress, never raised."""
+    limit = asyncio.Semaphore(max(1, provider.config.concurrency))
+
+    async def rank_one(job: Job) -> Ranking | None:
+        async with limit:
+            try:
+                async with sessionmaker() as session:
+                    row = await rank_job(session, provider, resume, job, comp_baseline)
+            except Exception as e:  # noqa: BLE001 - reported per job so one failure never aborts the batch
+                if on_progress:
+                    await on_progress(False, job, f"{type(e).__name__}: {e}")
+                return None
+        if on_progress:
+            await on_progress(True, job, None)
+        return row
+
+    results = await asyncio.gather(*(rank_one(job) for job in jobs))
+    return [r for r in results if r is not None]
+
+
+_VERDICT_BY_LEADING_WORD = {
+    "strong": Verdict.strong_target,
+    "worth": Verdict.worth_applying,
+    "stretch": Verdict.stretch,
+    "pivot": Verdict.stretch,
+    "skip": Verdict.skip,
+}
+
+
+def _coerce_verdict(value: Any, score: int) -> Verdict:
+    words = re.sub(r"[^a-z ]", " ", str(value or "").lower()).split()
+    for verdict in Verdict:
+        if words == re.sub(r"[^a-z ]", " ", verdict.value.lower()).split():
+            return verdict
+    # Only the leading word is trusted: "Not worth applying" or "Skip - not a strong fit" must not invert.
+    if words and words[0] in _VERDICT_BY_LEADING_WORD:
+        return _VERDICT_BY_LEADING_WORD[words[0]]
+    if score >= 80:
+        return Verdict.strong_target
+    if score >= 60:
+        return Verdict.worth_applying
+    return Verdict.stretch if score >= 40 else Verdict.skip
+
+
+def _coerce_score(value: Any) -> int:
+    if isinstance(value, str):
+        match = re.search(r"-?\d+(?:\.\d+)?", value)
+        if not match:
+            raise RankingError(f"fit_score is not numeric: {value!r}")
+        value = match.group()
+    try:
+        return max(0, min(100, round(float(value))))
+    except (TypeError, ValueError) as e:
+        raise RankingError(f"fit_score is not numeric: {value!r}") from e
+
+
+def _coerce_viability(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if 1 < number <= 100:
+        number /= 100
+    return max(0.0, min(1.0, number))
+
+
+def _coerce_buzzwords(value: Any) -> list[dict[str, str]]:
+    if isinstance(value, dict):
+        value = [{"phrase": k, "meaning": v} for k, v in value.items()]
+    decoded = []
+    for item in value if isinstance(value, list) else []:
+        if isinstance(item, dict) and item.get("phrase") and item.get("meaning"):
+            decoded.append({"phrase": str(item["phrase"]), "meaning": str(item["meaning"])})
+    return decoded
+
+
+def _coerce_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    return [str(v) for v in value if str(v).strip()] if isinstance(value, list) else []
+
+
+def coerce_ranking(data: dict[str, Any]) -> RankingResult:
+    """Normalize near-miss LLM output (score as text/float, verdict variants, percent viability)."""
+    score = _coerce_score(data.get("fit_score"))
+    try:
+        return RankingResult(
+            fit_score=score,
+            verdict=_coerce_verdict(data.get("verdict"), score),
+            comp_reality_check=str(data.get("comp_reality_check") or ""),
+            comp_viability=_coerce_viability(data.get("comp_viability")),
+            why_it_fits_this_resume=str(data.get("why_it_fits_this_resume") or ""),
+            buzzword_decode=_coerce_buzzwords(data.get("buzzword_decode")),
+            missing_or_watchouts=_coerce_strings(data.get("missing_or_watchouts")),
+        )
+    except ValidationError as e:
+        raise RankingError(f"ranking failed validation: {e}") from e

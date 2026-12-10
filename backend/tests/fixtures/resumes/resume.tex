@@ -1,0 +1,44 @@
+%-------------------------
+% Resume in Latex (Jake's template style)
+%-------------------------
+\documentclass[letterpaper,11pt]{article}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\pdfgentounicode=1
+\titleformat{\section}{\vspace{-4pt}\scshape\raggedright\large}{}{0em}{}[\color{black}\titlerule \vspace{-5pt}]
+\newcommand{\resumeItem}[1]{\item\small{{#1 \vspace{-2pt}}}}
+\newcommand{\resumeSubheading}[4]{
+  \vspace{-2pt}\item
+    \begin{tabular*}{0.97\textwidth}[t]{l@{\extracolsep{\fill}}r}
+      \textbf{#1} & #2 \\
+      \textit{\small#3} & \textit{\small #4} \\
+    \end{tabular*}\vspace{-7pt}
+}
+\begin{document}
+
+\begin{center}
+    \textbf{\Huge \scshape Jane Q. Engineer} \\ \vspace{1pt}
+    \small 555-123-4567 $|$ \href{mailto:jane@example.com}{\underline{jane@example.com}} $|$
+    \href{https://github.com/janeq}{\underline{github.com/janeq}}
+\end{center}
+
+\section{Experience}
+  \resumeSubHeadingListStart
+    \resumeSubheading
+      {Acme Trading \& Co.}{Jan 2020 -- Present}
+      {Staff Software Engineer}{New York, NY}
+      \resumeItemListStart
+        \resumeItem{Built lock-free pub/sub in \textbf{C++20/23} using \texttt{std::jthread} and \texttt{std::atomic<T>} with \texttt{memory\_order\_acquire} semantics}
+        \resumeItem{Cut tail latency 40\% by fixing \texttt{-Wstrict-aliasing} violations; \#1 on-call rotation} % internal note
+        \resumeItem{Shipped C\# and Node.js SDKs~for 300+ internal clients}
+      \resumeItemListEnd
+  \resumeSubHeadingListEnd
+
+\section{Skills}
+ \begin{itemize}[leftmargin=0.15in, label={}]
+    \small{\item{
+     \textbf{Languages}{: C++, Python, Cython, C\#} \\
+     \textbf{Tools}{: GCC internals, perf, \verb|gdb|}
+    }}
+ \end{itemize}
+\end{document}

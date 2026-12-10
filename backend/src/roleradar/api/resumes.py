@@ -1,0 +1,167 @@
+import asyncio
+import json
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Form, HTTPException, UploadFile
+from sqlalchemy import func, select
+
+from roleradar.api.deps import Session, load_app_settings
+from roleradar.config import get_settings
+from roleradar.models import Ranking, Resume
+from roleradar.ranking import profile_hash
+from roleradar.resumes import SUPPORTED_TYPES, content_hash, extract_text
+from roleradar.schemas import ResumeDefaults, ResumeOut, ResumeReorder, ResumeUpdate
+
+router = APIRouter(prefix="/api/resumes", tags=["resumes"])
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+UPLOAD_CHUNK_BYTES = 64 * 1024
+
+
+def _parse_tags(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(t).strip() for t in parsed if str(t).strip()]
+    except json.JSONDecodeError:
+        pass
+    return [t.strip() for t in raw.split(",") if t.strip()]
+
+
+async def _read_upload(file: UploadFile) -> tuple[str, bytes, str]:
+    filename = file.filename or "resume.txt"
+    file_type = Path(filename).suffix.lower().lstrip(".")
+    if file_type not in SUPPORTED_TYPES:
+        raise HTTPException(415, f"Unsupported resume type .{file_type}; use pdf, tex, md or txt")
+    chunks, size = [], 0
+    while chunk := await file.read(UPLOAD_CHUNK_BYTES):
+        size += len(chunk)
+        if size > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "Resume file too large")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    try:
+        text = await asyncio.to_thread(extract_text, filename, data)
+    except ValueError as e:
+        raise HTTPException(422, f"Could not extract text: {e}") from e
+    if not text.strip():
+        raise HTTPException(422, "No text could be extracted from the resume")
+    return filename, data, text
+
+
+def _store_file(filename: str, data: bytes) -> str:
+    resume_dir = get_settings().resume_dir
+    resume_dir.mkdir(parents=True, exist_ok=True)
+    path = resume_dir / f"{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
+    path.write_bytes(data)
+    return str(path)
+
+
+async def to_out(session: Session, resume: Resume) -> ResumeOut:
+    current = profile_hash(resume, (await load_app_settings(session)).comp_baseline)
+    fresh_jobs = select(Ranking.job_id).where(Ranking.resume_id == resume.id, Ranking.resume_hash == current)
+    stale = await session.scalar(
+        select(func.count(func.distinct(Ranking.job_id))).where(
+            Ranking.resume_id == resume.id, Ranking.job_id.not_in(fresh_jobs)
+        )
+    )
+    out = ResumeOut.model_validate(resume)
+    out.text_preview = resume.extracted_text[:600]
+    out.stale_ranking_count = stale or 0
+    return out
+
+
+async def get_resume_or_404(session: Session, resume_id: int) -> Resume:
+    resume = await session.get(Resume, resume_id)
+    if resume is None:
+        raise HTTPException(404, "Resume not found")
+    return resume
+
+
+@router.get("/defaults", response_model=ResumeDefaults)
+async def defaults() -> ResumeDefaults:
+    return ResumeDefaults()
+
+
+@router.get("", response_model=list[ResumeOut])
+async def list_resumes(session: Session, include_inactive: bool = False) -> list[ResumeOut]:
+    q = select(Resume).order_by(Resume.tab_order, Resume.id)
+    if not include_inactive:
+        q = q.where(Resume.active)
+    return [await to_out(session, r) for r in (await session.execute(q)).scalars()]
+
+
+@router.post("", response_model=ResumeOut, status_code=201)
+async def upload_resume(
+    session: Session,
+    file: UploadFile,
+    label: str = Form(...),
+    track_tags: str | None = Form(None),
+    standing_context: str | None = Form(None),
+) -> ResumeOut:
+    filename, data, text = await _read_upload(file)
+    max_order = await session.scalar(select(func.max(Resume.tab_order))) or 0
+    resume = Resume(
+        label=label.strip(),
+        filename=filename,
+        file_type=Path(filename).suffix.lower().lstrip("."),
+        file_path=_store_file(filename, data),
+        extracted_text=text,
+        content_hash=content_hash(text),
+        track_tags=_parse_tags(track_tags),
+        standing_context=standing_context
+        if standing_context is not None
+        else get_settings().default_standing_context,
+        tab_order=max_order + 1,
+    )
+    session.add(resume)
+    await session.commit()
+    return await to_out(session, resume)
+
+
+@router.get("/{resume_id}", response_model=ResumeOut)
+async def get_resume(session: Session, resume_id: int) -> ResumeOut:
+    return await to_out(session, await get_resume_or_404(session, resume_id))
+
+
+@router.patch("/{resume_id}", response_model=ResumeOut)
+async def update_resume(session: Session, resume_id: int, body: ResumeUpdate) -> ResumeOut:
+    resume = await get_resume_or_404(session, resume_id)
+    for k, v in body.model_dump(exclude_unset=True).items():
+        setattr(resume, k, v)
+    await session.commit()
+    return await to_out(session, resume)
+
+
+@router.put("/{resume_id}/file", response_model=ResumeOut)
+async def replace_resume_file(session: Session, resume_id: int, file: UploadFile) -> ResumeOut:
+    resume = await get_resume_or_404(session, resume_id)
+    filename, data, text = await _read_upload(file)
+    old_path = Path(resume.file_path)
+    resume.filename = filename
+    resume.file_type = Path(filename).suffix.lower().lstrip(".")
+    resume.file_path = _store_file(filename, data)
+    resume.extracted_text = text
+    resume.content_hash = content_hash(text)
+    await session.commit()
+    await asyncio.to_thread(old_path.unlink, missing_ok=True)
+    return await to_out(session, resume)
+
+
+@router.post("/reorder", response_model=list[ResumeOut])
+async def reorder_resumes(session: Session, body: ResumeReorder) -> list[ResumeOut]:
+    for order, rid in enumerate(body.resume_ids):
+        resume = await get_resume_or_404(session, rid)
+        resume.tab_order = order
+    await session.commit()
+    return await list_resumes(session)
+
+
+@router.delete("/{resume_id}", status_code=204)
+async def delete_resume(session: Session, resume_id: int) -> None:
+    resume = await get_resume_or_404(session, resume_id)
+    await asyncio.to_thread(Path(resume.file_path).unlink, missing_ok=True)
+    await session.delete(resume)
+    await session.commit()

@@ -1,0 +1,348 @@
+import asyncio
+import logging
+from datetime import UTC, datetime
+
+import httpx
+from sqlalchemy import select, update
+
+from roleradar import db, ingest, ranking
+from roleradar.ai import discovery
+from roleradar.ai.providers import LLMProvider, build_provider
+from roleradar.api.deps import active_provider_row, load_app_settings, provider_config
+from roleradar.config import get_settings
+from roleradar.models import (
+    AppSetting,
+    Company,
+    Job,
+    JobStatus,
+    JobStatusValue,
+    Ranking,
+    Resume,
+    SyncRun,
+    VerifyStatus,
+)
+from roleradar.schemas import AppSettingsOut, SyncRequest
+
+log = logging.getLogger(__name__)
+SCRAPE_CONCURRENCY = 6
+LOG_TAIL = 200
+SEEDED_KEY = "watchlist_seeded"
+
+_current: tuple[int, asyncio.Task] | None = None
+_background: set[asyncio.Task] = set()
+_start_lock = asyncio.Lock()
+
+
+class SyncAlreadyRunning(Exception):
+    pass
+
+
+class _Progress:
+    """In-memory progress is authoritative; the DB row is a snapshot flushed by one writer at a time."""
+
+    def __init__(self, run_id: int):
+        self.run_id = run_id
+        self.fields: dict = {}
+        self.stats: dict[str, int] = {}
+        self.log: list[str] = []
+        self._flush_lock = asyncio.Lock()
+
+    async def update(self, message: str | None = None, **fields) -> None:
+        if message:
+            log.info("sync %s: %s", self.run_id, message)
+            self.log = [*self.log, f"{datetime.now(UTC).strftime('%H:%M:%S')} {message}"][-LOG_TAIL:]
+        self.fields.update(fields)
+        await self._flush()
+
+    async def bump_stats(self, **deltas: int) -> None:
+        for k, v in deltas.items():
+            self.stats[k] = self.stats.get(k, 0) + v
+        await self._flush()
+
+    async def _flush(self) -> None:
+        async with self._flush_lock, db.sessionmaker()() as session:
+            run = await session.get(SyncRun, self.run_id)
+            if run is None:
+                return
+            for k, v in self.fields.items():
+                setattr(run, k, v)
+            run.stats, run.log = dict(self.stats), list(self.log)
+            await session.commit()
+
+
+def _spawn(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return task
+
+
+def is_running() -> bool:
+    return _current is not None and not _current[1].done()
+
+
+async def start(request: SyncRequest) -> SyncRun:
+    global _current
+    async with _start_lock:
+        if is_running():
+            raise SyncAlreadyRunning(f"Sync run {_current[0]} is already in progress")
+        async with db.sessionmaker()() as session:
+            run = SyncRun(options=request.model_dump(), status="running", phase="queued", stats={}, log=[])
+            session.add(run)
+            await session.commit()
+        _current = (run.id, _spawn(_run(run.id, request)))
+    return run
+
+
+def cancel(run_id: int) -> None:
+    if _current is not None and _current[0] == run_id and not _current[1].done():
+        _current[1].cancel()
+
+
+async def recover_interrupted() -> None:
+    async with db.sessionmaker()() as session:
+        await session.execute(
+            update(SyncRun)
+            .where(SyncRun.status == "running")
+            .values(status="failed", error="Interrupted by server restart", finished_at=datetime.now(UTC))
+        )
+        await session.commit()
+
+
+async def on_startup() -> None:
+    if not get_settings().seed_watchlist:
+        return
+    async with db.sessionmaker()() as session:
+        if await session.get(AppSetting, SEEDED_KEY) is not None:
+            return
+        inserted = await ingest.seed_watchlist(session)
+        session.add(AppSetting(key=SEEDED_KEY, value={"inserted": inserted}))
+        await session.commit()
+    if inserted:
+        log.info("seeded %d watchlist companies", inserted)
+    if inserted and not get_settings().skip_seed_verification:
+        _spawn(_verify_all())
+
+
+async def _verify_all() -> None:
+    try:
+        async with (
+            db.sessionmaker()() as session,
+            httpx.AsyncClient(timeout=20, follow_redirects=True) as client,
+        ):
+            log.info("watchlist verification: %s", await ingest.verify_companies(session, client))
+    except Exception:
+        log.exception("watchlist verification failed")
+
+
+async def _run(run_id: int, request: SyncRequest) -> None:
+    progress = _Progress(run_id)
+    try:
+        async with db.sessionmaker()() as session:
+            app_settings = await load_app_settings(session)
+            provider_row = await active_provider_row(session)
+            provider = build_provider(provider_config(provider_row)) if provider_row else None
+            resumes = await _target_resumes(session, request.resume_ids)
+
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+            if request.scrape:
+                await _scrape(progress, client, app_settings, request.company_ids)
+                await _refilter(progress, app_settings)
+            if request.discover and app_settings.discovery_enabled:
+                if provider is None:
+                    await progress.update("AI discovery skipped: no active AI provider")
+                else:
+                    await _discover(progress, client, provider, resumes, app_settings)
+            if request.rank:
+                if provider is None:
+                    await progress.update("Ranking skipped: no active AI provider")
+                else:
+                    await _rank(
+                        progress, provider, provider_row.type, provider_row.model, resumes, app_settings
+                    )
+
+        await progress.update(
+            "Sync complete", status="succeeded", phase="done", finished_at=datetime.now(UTC)
+        )
+    except asyncio.CancelledError:
+        await progress.update("Cancelled", status="cancelled", phase="done", finished_at=datetime.now(UTC))
+        raise
+    except Exception as e:
+        log.exception("sync %s failed", run_id)
+        await progress.update(
+            f"Failed: {e}", status="failed", phase="done", error=str(e), finished_at=datetime.now(UTC)
+        )
+
+
+async def _target_resumes(session, resume_ids: list[int] | None) -> list[Resume]:
+    q = select(Resume).where(Resume.active).order_by(Resume.tab_order)
+    if resume_ids:
+        q = q.where(Resume.id.in_(resume_ids))
+    return list((await session.execute(q)).scalars())
+
+
+async def _scrape(progress: _Progress, client, app_settings: AppSettingsOut, company_ids) -> None:
+    async with db.sessionmaker()() as session:
+        q = select(Company).where(Company.enabled, Company.verify_status != VerifyStatus.failed)
+        if company_ids:
+            q = q.where(Company.id.in_(company_ids))
+        company_ids = [c.id for c in (await session.execute(q)).scalars()]
+
+    await progress.update(
+        f"Scraping {len(company_ids)} sources",
+        phase="scraping",
+        progress_done=0,
+        progress_total=len(company_ids),
+    )
+    sem = asyncio.Semaphore(SCRAPE_CONCURRENCY)
+    done = 0
+
+    async def scrape_one(company_id: int) -> None:
+        nonlocal done
+        name = f"company {company_id}"
+        try:
+            async with sem, db.sessionmaker()() as session:
+                company = await session.get(Company, company_id)
+                name = company.name
+                stats = await ingest.scrape_company(session, client, company, app_settings)
+            await progress.bump_stats(
+                jobs_inserted=stats.inserted, jobs_updated=stats.updated, posting_errors=stats.errors
+            )
+            message = f"{name}: +{stats.inserted} new, {stats.updated} updated"
+            if stats.errors:
+                message += f", {stats.errors} postings failed (see server log)"
+        except Exception as e:  # noqa: BLE001 - one bad board must not stop the sync
+            await progress.bump_stats(scrape_errors=1)
+            message = f"{name}: scrape failed ({type(e).__name__}: {str(e)[:200]})"
+        done += 1
+        await progress.update(message, progress_done=done)
+
+    await asyncio.gather(*(scrape_one(cid) for cid in company_ids), return_exceptions=True)
+
+
+async def _refilter(progress: _Progress, app_settings: AppSettingsOut) -> None:
+    await progress.update("Applying prefilters", phase="filtering")
+    async with db.sessionmaker()() as session:
+        excluded = 0
+        for job in (await session.execute(select(Job))).scalars():
+            passed, reason = ingest.apply_prefilter(job.title, job.description, app_settings)
+            job.prefilter_passed, job.prefilter_reason = passed, reason
+            excluded += not passed
+        await session.commit()
+    await progress.update(f"Prefilter excluded {excluded} jobs (overridable)")
+
+
+async def _discover(progress, client, provider: LLMProvider, resumes: list[Resume], app_settings) -> None:
+    await progress.update("AI discovery", phase="discovering", progress_done=0, progress_total=len(resumes))
+    for i, resume in enumerate(resumes, start=1):
+        try:
+            async with db.sessionmaker()() as session:
+                companies = list((await session.execute(select(Company))).scalars())
+                result = await discovery.discover(provider, resume, companies, app_settings, client)
+                stats = await ingest.upsert_postings(session, None, result.postings, app_settings)
+                added_boards = await _apply_board_suggestions(session, result.board_suggestions)
+            await progress.bump_stats(discovered_jobs=stats.inserted, discovered_boards=added_boards)
+            message = f"[{resume.label}] discovered {stats.inserted} new roles, {added_boards} boards"
+        except Exception as e:  # noqa: BLE001
+            await progress.bump_stats(discovery_errors=1)
+            message = f"[{resume.label}] discovery failed ({type(e).__name__}: {e})"
+        await progress.update(message, progress_done=i)
+
+
+async def _apply_board_suggestions(session, suggestions: list[dict]) -> int:
+    by_name = {c.name.lower(): c for c in (await session.execute(select(Company))).scalars()}
+    added = 0
+    for s in suggestions:
+        name, ats_type = (s.get("name") or "").strip(), s.get("ats_type")
+        if not name or ats_type not in {"greenhouse", "ashby", "lever", "custom"}:
+            continue
+        existing = by_name.get(name.lower())
+        if existing is None:
+            session.add(
+                Company(
+                    name=name,
+                    category=s.get("category") or "AI Discovered",
+                    ats_type=ats_type,
+                    slug=s.get("slug"),
+                    careers_url=s.get("careers_url"),
+                    verify_status=VerifyStatus.unverified,
+                )
+            )
+            added += 1
+        elif existing.verify_status in (VerifyStatus.needs_discovery, VerifyStatus.failed):
+            existing.ats_type, existing.slug = ats_type, s.get("slug") or existing.slug
+            existing.careers_url = s.get("careers_url") or existing.careers_url
+            existing.verify_status, existing.verify_note = VerifyStatus.unverified, "Updated by AI discovery"
+            added += 1
+    await session.commit()
+    return added
+
+
+async def _jobs_needing_rank(
+    session, resume: Resume, provider: str, model: str, comp_baseline: int, limit: int
+) -> list[Job]:
+    ranked = set(
+        (
+            await session.execute(
+                select(Ranking.job_id, Ranking.job_hash).where(
+                    Ranking.resume_id == resume.id,
+                    Ranking.resume_hash == ranking.profile_hash(resume, comp_baseline),
+                    Ranking.provider == provider,
+                    Ranking.model == model,
+                )
+            )
+        ).tuples()
+    )
+    dismissed = select(JobStatus.job_id).where(
+        JobStatus.resume_id == resume.id, JobStatus.status == JobStatusValue.dismissed
+    )
+    candidates = (
+        await session.execute(
+            select(Job)
+            .where(Job.prefilter_passed | Job.prefilter_override)
+            .where(Job.id.not_in(dismissed))
+            .order_by(Job.first_seen_at.desc())
+        )
+    ).scalars()
+    return [job for job in candidates if (job.id, job.content_hash) not in ranked][:limit]
+
+
+async def _rank(progress, provider: LLMProvider, provider_type, model, resumes, app_settings) -> None:
+    work: list[tuple[Resume, list[Job]]] = []
+    async with db.sessionmaker()() as session:
+        for resume in resumes:
+            work.append(
+                (
+                    resume,
+                    await _jobs_needing_rank(
+                        session,
+                        resume,
+                        provider_type,
+                        model,
+                        app_settings.comp_baseline,
+                        app_settings.max_rank_per_sync,
+                    ),
+                )
+            )
+    total = sum(len(jobs) for _, jobs in work)
+    await progress.update(
+        f"Ranking {total} job/resume pairs with {provider_type}:{model}",
+        phase="ranking",
+        progress_done=0,
+        progress_total=total,
+    )
+    done = 0
+    for resume, jobs in work:
+        if not jobs:
+            continue
+
+        async def on_progress(ok: bool, job: Job, error: str | None = None, _label=resume.label) -> None:
+            nonlocal done
+            done += 1
+            await progress.bump_stats(**({"ranked": 1} if ok else {"rank_errors": 1}))
+            await progress.update(None if ok else f"[{_label}] {job.title}: {error}", progress_done=done)
+
+        await ranking.rank_many(
+            db.sessionmaker(), provider, resume, jobs, app_settings.comp_baseline, on_progress
+        )
+        await progress.update(f"[{resume.label}] ranked {len(jobs)} jobs")

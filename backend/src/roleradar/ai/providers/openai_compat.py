@@ -1,0 +1,130 @@
+from typing import Any
+
+import httpx
+
+from roleradar.ai.providers.base import AgentResult, Tool
+from roleradar.ai.providers.common import (
+    BaseProvider,
+    Message,
+    ProviderError,
+    ProviderHTTPError,
+    call_tool,
+    check_response,
+    failed_test,
+    get_status,
+)
+from roleradar.schemas import ConnectionTestResult
+
+_UNSUPPORTED_FORMAT_STATUSES = {400, 404, 415, 422, 500, 501}
+
+
+class OpenAICompatProvider(BaseProvider):
+    """Chat Completions client shared by local servers, OpenRouter, Venice and the OpenAI chat fallback."""
+
+    default_json_mode = "json_object"
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.config.api_key:
+            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        return headers
+
+    def _model(self) -> str:
+        return self.config.model
+
+    def _extra_body(self) -> dict[str, Any]:
+        return {}
+
+    def _response_format(self, schema: dict[str, Any]) -> dict[str, Any] | None:
+        mode = self.config.extra.get("json_mode", self.default_json_mode)
+        if mode == "json_schema":
+            return {"type": "json_schema", "json_schema": {"name": "result", "schema": schema}}
+        if mode == "json_object":
+            return {"type": "json_object"}
+        return None
+
+    async def _chat(
+        self, client: httpx.AsyncClient, messages: list[Message], **fields: Any
+    ) -> dict[str, Any]:
+        payload = {"model": self._model(), "messages": messages, **self._extra_body(), **fields}
+        resp = await client.post(f"{self.base_url}/chat/completions", json=payload, headers=self._headers())
+        return check_response(resp)
+
+    async def _complete_text(self, system: str, messages: list[Message], json_schema: dict[str, Any]) -> str:
+        chat_messages = [{"role": "system", "content": system}, *messages]
+        response_format = self._response_format(json_schema)
+        async with self._client() as client:
+            try:
+                fields = {"response_format": response_format} if response_format else {}
+                data = await self._chat(client, chat_messages, **fields)
+            except ProviderHTTPError as e:
+                if response_format is None or e.status not in _UNSUPPORTED_FORMAT_STATUSES:
+                    raise
+                data = await self._chat(client, chat_messages)
+        return _first_message(data).get("content") or ""
+
+    async def _agent_loop(self, system: str, user: str, tools: list[Tool], max_steps: int) -> AgentResult:
+        messages: list[Message] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        specs = [
+            {
+                "type": "function",
+                "function": {"name": t.name, "description": t.description, "parameters": t.parameters},
+            }
+            for t in tools
+        ]
+        by_name = {t.name: t for t in tools}
+        record: list[dict[str, Any]] = []
+        citations: list[str] = []
+        async with self._client() as client:
+            for step in range(max_steps):
+                fields: dict[str, Any] = {"tools": specs} if specs else {}
+                if specs and step == max_steps - 1:
+                    fields["tool_choice"] = "none"
+                message = _first_message(await self._chat(client, messages, **fields))
+                citations += _citations(message)
+                calls = message.get("tool_calls") or []
+                if not calls:
+                    return AgentResult(
+                        text=message.get("content") or "", tool_calls=record, citations=citations
+                    )
+                messages.append({"role": "assistant", "content": message.get("content"), "tool_calls": calls})
+                for call in calls:
+                    fn = call.get("function", {})
+                    result = await call_tool(by_name, fn.get("name", ""), fn.get("arguments"), record)
+                    messages.append({"role": "tool", "tool_call_id": call.get("id"), "content": result})
+        raise ProviderError(f"agent did not produce a final answer within {max_steps} steps")
+
+    async def test_connection(self) -> ConnectionTestResult:
+        try:
+            async with self._client() as client:
+                status, body = await get_status(client, f"{self.base_url}/models", self._headers())
+        except httpx.HTTPError as e:
+            return failed_test(e)
+        if status >= 400:
+            return ConnectionTestResult(ok=False, message=f"HTTP {status}: {str(body)[:200]}")
+        ids = [m.get("id") for m in body.get("data", [])] if isinstance(body, dict) else []
+        if self.config.model not in ids:
+            return ConnectionTestResult(
+                ok=False,
+                message=f"Connected, but model '{self.config.model}' is not among {len(ids)} served models",
+                model_available=False,
+            )
+        return ConnectionTestResult(
+            ok=True, message=f"Connected; model '{self.config.model}' is available", model_available=True
+        )
+
+
+def _first_message(data: dict[str, Any]) -> dict[str, Any]:
+    choices = data.get("choices") or []
+    if not choices:
+        raise ProviderError(f"response had no choices: {str(data)[:200]}")
+    return choices[0].get("message") or {}
+
+
+def _citations(message: dict[str, Any]) -> list[str]:
+    urls = []
+    for note in message.get("annotations") or []:
+        url = (note.get("url_citation") or {}).get("url") or note.get("url")
+        if url:
+            urls.append(url)
+    return urls

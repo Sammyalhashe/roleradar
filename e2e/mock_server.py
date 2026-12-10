@@ -1,0 +1,305 @@
+"""Deterministic offline stand-ins for the ATS boards and the LLM vendor, served by one Starlette app."""
+
+import html
+import json
+import re
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any
+
+import uvicorn
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+API_KEY = "e2e-key"
+MODEL = "mock-model"
+VERDICTS = (("Strong Target", 80), ("Worth Applying", 60), ("Stretch / Pivot", 40), ("Skip", 0))
+SCORING_VOCABULARY = (
+    r"c\+\+",
+    "lock free",
+    "kernel bypass",
+    "market data",
+    "latency",
+    "trading",
+    "fpga",
+    "rust",
+    "solana",
+    "validator",
+    "consensus",
+    "blockchain",
+    "crypto",
+    "defi",
+)
+DISCOVERED_TITLE = "Platform Engineer"
+DISCOVERED_COMPANY = "Discovery Co"
+
+
+@dataclass(frozen=True)
+class MockJob:
+    slug: str
+    title: str
+    description: str
+    location: str = "New York, NY"
+
+
+GREENHOUSE_SLUG, ASHBY_SLUG, LEVER_SLUG = "mockhft", "mockchain", "mockfund"
+
+JOBS = {
+    GREENHOUSE_SLUG: [
+        MockJob(
+            "gh-1",
+            "Senior C++ Low-Latency Trading Engineer",
+            "Build C++20 trading systems: lock-free queues, kernel bypass networking, market data "
+            "handlers. Latency is everything in our trading stack. C++ expertise required.",
+        ),
+        MockJob(
+            "gh-2",
+            "Market Data Feed Handler Engineer",
+            "Own the C++ market data pipeline with FPGA offload and tight latency budgets.",
+        ),
+        MockJob(
+            "gh-3",
+            "Software Engineer Intern",
+            "Summer internship on our C++ trading platform: market data, latency, lock-free code.",
+        ),
+    ],
+    ASHBY_SLUG: [
+        MockJob(
+            "ab-1",
+            "Senior Rust Engineer, Solana Validator",
+            "Harden our Solana validator in Rust. Consensus, blockchain networking, crypto "
+            "primitives and validator performance. Rust everywhere.",
+            "Remote",
+        ),
+        MockJob(
+            "ab-2",
+            "Blockchain Consensus Engineer",
+            "Design consensus protocols for our blockchain. Some Rust.",
+            "Remote",
+        ),
+    ],
+    LEVER_SLUG: [
+        MockJob(
+            "lv-1",
+            "Rust Infrastructure Engineer, DeFi",
+            "Rust services powering DeFi settlement and crypto custody infrastructure.",
+            "Remote",
+        ),
+        MockJob(
+            "lv-2",
+            "Quant Developer, Low-Latency Execution",
+            "C++ execution engine for systematic trading with strict latency targets.",
+        ),
+    ],
+}
+
+
+def _terms_in(text: str) -> dict[str, int]:
+    normalized = re.sub(r"[-_/]", " ", text.lower())
+    normalized = re.sub(r"c\+\+\d*", "c++", normalized)
+    return {t: n for t in SCORING_VOCABULARY if (n := len(re.findall(rf"\b{t}(?!\w)", normalized)))}
+
+
+def score_fit(resume_text: str, job_text: str) -> tuple[int, list[str]]:
+    resume_terms, job_terms = _terms_in(resume_text), _terms_in(job_text)
+    shared = {t: min(job_terms[t], 2) for t in job_terms if t in resume_terms}
+    return min(97, 25 + 9 * sum(shared.values())), sorted(t.replace("\\", "") for t in shared)
+
+
+def verdict_for(score: int) -> str:
+    return next(name for name, floor in VERDICTS if score >= floor)
+
+
+@dataclass
+class LLMCall:
+    kind: str
+    authorization: str | None
+    payload: dict[str, Any]
+    resume_label: str | None = None
+    resume_text: str | None = None
+    job_title: str | None = None
+
+
+@dataclass
+class MockWorld:
+    url: str = ""
+    llm_calls: list[LLMCall] = field(default_factory=list)
+    ats_paths: list[str] = field(default_factory=list)
+
+    def calls_of(self, kind: str) -> list[LLMCall]:
+        return [c for c in self.llm_calls if c.kind == kind]
+
+
+def _ranking_reply(user_prompt: str) -> tuple[LLMCall, dict[str, Any]]:
+    label = re.search(r'## Resume: "(.*)"', user_prompt).group(1)
+    resume_text = user_prompt.split("### Resume text\n", 1)[1].split("\n\n## Job\n", 1)[0]
+    job_block = user_prompt.split("\n## Job\n", 1)[1]
+    title = re.search(r"^Title: (.*)$", job_block, re.M).group(1)
+    score, matched = score_fit(resume_text, job_block)
+    result = {
+        "fit_score": score,
+        "verdict": verdict_for(score),
+        "comp_reality_check": f"Mock comp check for {title}: salary not listed, assume base below baseline.",
+        "comp_viability": 0.5,
+        "why_it_fits_this_resume": (
+            f'Your "{label}" resume overlaps this role on: {", ".join(matched) or "nothing relevant"}.'
+        ),
+        "buzzword_decode": [{"phrase": "fast-paced", "meaning": "thin process and pager load"}],
+        "missing_or_watchouts": ["Salary not listed"],
+    }
+    call = LLMCall("ranking", None, {}, label, resume_text, title)
+    return call, result
+
+
+def _discovery_reply(messages: list[dict[str, Any]], base_url: str) -> dict[str, Any]:
+    if not any(m.get("role") == "tool" for m in messages):
+        arguments = json.dumps({"provider": "greenhouse", "slug": GREENHOUSE_SLUG})
+        probe = {"name": "probe_ats_board", "arguments": arguments}
+        call = {"id": "call-1", "type": "function", "function": probe}
+        return {"role": "assistant", "content": None, "tool_calls": [call]}
+    found = {
+        "roles": [
+            {
+                "company": DISCOVERED_COMPANY,
+                "title": DISCOVERED_TITLE,
+                "url": f"{base_url}/discovered/platform-engineer",
+                "location": "Remote",
+                "why": "Open role found by probing a mock board.",
+            }
+        ],
+        "boards": [],
+    }
+    return {"role": "assistant", "content": json.dumps(found)}
+
+
+def _chat_reply(world: MockWorld, authorization: str | None, payload: dict[str, Any]) -> dict[str, Any]:
+    messages = payload.get("messages", [])
+    system = next((m["content"] for m in messages if m["role"] == "system"), "")
+    if "scoring ONE job" in system:
+        user = next(m["content"] for m in messages if m["role"] == "user")
+        call, result = _ranking_reply(user)
+        call.authorization, call.payload = authorization, payload
+        world.llm_calls.append(call)
+        message = {"role": "assistant", "content": json.dumps(result)}
+    elif "job-discovery agent" in system:
+        world.llm_calls.append(LLMCall("discovery", authorization, payload))
+        message = _discovery_reply(messages, world.url)
+    else:
+        world.llm_calls.append(LLMCall("other", authorization, payload))
+        message = {"role": "assistant", "content": "{}"}
+    return {"id": "chatcmpl-e2e", "object": "chat.completion", "choices": [{"index": 0, "message": message}]}
+
+
+def _greenhouse_body(slug: str) -> dict[str, Any]:
+    return {
+        "jobs": [
+            {
+                "id": index,
+                "title": job.title,
+                "updated_at": "2026-12-01T10:00:00-05:00",
+                "location": {"name": job.location},
+                "absolute_url": f"https://boards.greenhouse.io/{slug}/jobs/{index}",
+                "content": html.escape(f"<p>{job.description}</p>"),
+                "metadata": None,
+            }
+            for index, job in enumerate(JOBS[slug], start=4000)
+        ]
+    }
+
+
+def _ashby_body(slug: str) -> dict[str, Any]:
+    return {
+        "apiVersion": "1",
+        "jobs": [
+            {
+                "id": job.slug,
+                "title": job.title,
+                "location": job.location,
+                "isRemote": True,
+                "workplaceType": "Remote",
+                "isListed": True,
+                "publishedAt": "2026-12-01T12:00:00.000+00:00",
+                "jobUrl": f"https://jobs.ashbyhq.com/{slug}/{job.slug}",
+                "descriptionHtml": f"<p>{job.description}</p>",
+                "compensation": {"compensationTierSummary": None},
+            }
+            for job in JOBS[slug]
+        ],
+    }
+
+
+def _lever_body(slug: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": job.slug,
+            "text": job.title,
+            "hostedUrl": f"https://jobs.lever.co/{slug}/{job.slug}",
+            "createdAt": 1764600000000,
+            "categories": {"location": job.location},
+            "workplaceType": "remote",
+            "descriptionPlain": job.description,
+            "lists": [],
+        }
+        for job in JOBS[slug]
+    ]
+
+
+def build_app(world: MockWorld) -> Starlette:
+    def board_route(expected_slugs: set[str], render):
+        async def handler(request: Request) -> JSONResponse:
+            world.ats_paths.append(request.url.path)
+            slug = request.path_params["slug"]
+            if slug not in expected_slugs:
+                return JSONResponse({"error": "not found"}, 404)
+            return JSONResponse(render(slug))
+
+        return handler
+
+    async def list_models(request: Request) -> JSONResponse:
+        if request.headers.get("authorization") != f"Bearer {API_KEY}":
+            return JSONResponse({"error": {"message": "invalid api key"}}, 401)
+        return JSONResponse({"object": "list", "data": [{"id": MODEL, "object": "model"}]})
+
+    async def chat_completions(request: Request) -> JSONResponse:
+        authorization = request.headers.get("authorization")
+        if authorization != f"Bearer {API_KEY}":
+            return JSONResponse({"error": {"message": "invalid api key"}}, 401)
+        return JSONResponse(_chat_reply(world, authorization, await request.json()))
+
+    return Starlette(
+        routes=[
+            Route("/v1/boards/{slug}/jobs", board_route({GREENHOUSE_SLUG}, _greenhouse_body)),
+            Route("/posting-api/job-board/{slug}", board_route({ASHBY_SLUG}, _ashby_body)),
+            Route("/v0/postings/{slug}", board_route({LEVER_SLUG}, _lever_body)),
+            Route("/v1/models", list_models),
+            Route("/v1/chat/completions", chat_completions, methods=["POST"]),
+        ]
+    )
+
+
+@contextmanager
+def running_mock_world() -> Iterator[MockWorld]:
+    world = MockWorld()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    world.url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+    server = uvicorn.Server(uvicorn.Config(build_app(world), log_level="warning", lifespan="off"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        if time.monotonic() > deadline:
+            raise RuntimeError("mock server failed to start")
+        time.sleep(0.01)
+    try:
+        yield world
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+        sock.close()

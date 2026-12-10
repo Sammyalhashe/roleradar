@@ -1,0 +1,30 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8420}:8420"
+    volumes:
+      - ./data:/data
+    env_file:
+      - path: ../.env
+        required: false
+
+  scheduler:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      ROLERADAR_API_BASE_FOR_SCHEDULER: http://api:8420
+    env_file:
+      - path: ../.env
+        required: false
+    command: ["python", "-m", "roleradar.scheduler"]
+    healthcheck:
+      disable: true
