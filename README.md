@@ -509,9 +509,7 @@ scheduler that triggers a sync every N minutes. The scheduler only calls `POST /
 
 ### NixOS (flake)
 
-Add the flake as an input and import its module. The repository is private, so whoever evaluates
-the flake (your workstation or the host that runs `nixos-rebuild`) needs SSH access to GitHub, for
-example an SSH key that can read `Sammyalhashe/roleradar`.
+Add the flake as an input and import its module.
 
 ```nix
 {
