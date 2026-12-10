@@ -49,6 +49,7 @@
               cryptography
               truststore
               playwright
+              opentelemetry-api
             ] ++ pythonPackages.uvicorn.optional-dependencies.standard
               ++ pythonPackages.sqlalchemy.optional-dependencies.asyncio;
             pythonRelaxDeps = true;
