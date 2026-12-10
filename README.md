@@ -516,7 +516,7 @@ example an SSH key that can read `Sammyalhashe/roleradar`.
 ```nix
 {
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  inputs.roleradar.url = "git+ssh://git@github.com/Sammyalhashe/roleradar";
+  inputs.roleradar.url = "github:Sammyalhashe/roleradar";
 
   outputs = { nixpkgs, roleradar, ... }: {
     nixosConfigurations.homelab = nixpkgs.lib.nixosSystem {
