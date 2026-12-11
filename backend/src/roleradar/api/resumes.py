@@ -1,17 +1,20 @@
 import asyncio
 import json
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, Form, HTTPException, UploadFile
 from sqlalchemy import func, select
 
+from roleradar.ai.tools import BlockedURLError, FetchError, FetchTooLargeError
 from roleradar.api.deps import Session, load_app_settings
 from roleradar.config import get_settings
 from roleradar.models import Ranking, Resume
 from roleradar.ranking import profile_hash
-from roleradar.resumes import SUPPORTED_TYPES, content_hash, extract_text
-from roleradar.schemas import ResumeDefaults, ResumeOut, ResumeReorder, ResumeUpdate
+from roleradar.resumes import SUPPORTED_TYPES, content_hash, extract_text, remote
+from roleradar.schemas import ResumeDefaults, ResumeFromUrl, ResumeOut, ResumeReorder, ResumeUpdate
 
 router = APIRouter(prefix="/api/resumes", tags=["resumes"])
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -135,18 +138,101 @@ async def update_resume(session: Session, resume_id: int, body: ResumeUpdate) ->
     return await to_out(session, resume)
 
 
-@router.put("/{resume_id}/file", response_model=ResumeOut)
-async def replace_resume_file(session: Session, resume_id: int, file: UploadFile) -> ResumeOut:
-    resume = await get_resume_or_404(session, resume_id)
-    filename, data, text = await _read_upload(file)
+def _apply_document(resume: Resume, filename: str, data: bytes, text: str) -> Path:
+    """Point the resume at a newly stored file; returns the old file path to delete after commit."""
     old_path = Path(resume.file_path)
     resume.filename = filename
     resume.file_type = Path(filename).suffix.lower().lstrip(".")
     resume.file_path = _store_file(filename, data)
     resume.extracted_text = text
     resume.content_hash = content_hash(text)
+    return old_path
+
+
+@router.put("/{resume_id}/file", response_model=ResumeOut)
+async def replace_resume_file(session: Session, resume_id: int, file: UploadFile) -> ResumeOut:
+    resume = await get_resume_or_404(session, resume_id)
+    filename, data, text = await _read_upload(file)
+    old_path = _apply_document(resume, filename, data, text)
     await session.commit()
     await asyncio.to_thread(old_path.unlink, missing_ok=True)
+    return await to_out(session, resume)
+
+
+@contextmanager
+def _remote_errors():
+    try:
+        yield
+    except BlockedURLError as e:
+        raise HTTPException(400, f"URL not allowed: {e}") from e
+    except FetchTooLargeError as e:
+        raise HTTPException(413, f"Resume too large: {e}") from e
+    except FetchError as e:
+        raise HTTPException(502, f"Could not fetch resume: {e}") from e
+    except TimeoutError as e:
+        raise HTTPException(504, "Timed out fetching resume") from e
+    except ValueError as e:
+        raise HTTPException(422, f"Could not extract text: {e}") from e
+
+
+async def refresh_from_source(session, client: httpx.AsyncClient, resume: Resume) -> bool:
+    """Re-fetch a URL-backed resume; returns True when its content changed (raises on fetch errors)."""
+    doc = await remote.fetch_one(client, resume.source_url)
+    if content_hash(doc.text) == resume.content_hash:
+        return False
+    old_path = _apply_document(resume, doc.filename, doc.data, doc.text)
+    await session.commit()
+    await asyncio.to_thread(old_path.unlink, missing_ok=True)
+    return True
+
+
+@router.post("/from-url", response_model=list[ResumeOut], status_code=201)
+async def import_resume_url(session: Session, body: ResumeFromUrl) -> list[ResumeOut]:
+    with _remote_errors():
+        async with httpx.AsyncClient(timeout=30) as client:
+            docs = await remote.discover(client, str(body.url))
+    known = set(
+        (await session.scalars(select(Resume.source_url).where(Resume.source_url.is_not(None)))).all()
+    )
+    new_docs = [doc for doc in docs if doc.url not in known]
+    if not new_docs:
+        raise HTTPException(409, "Every resume at that URL is already imported")
+    order = await session.scalar(select(func.max(Resume.tab_order))) or 0
+    context = (
+        body.standing_context
+        if body.standing_context is not None
+        else get_settings().default_standing_context
+    )
+    created = []
+    for doc in new_docs:
+        label = body.label.strip() if len(docs) == 1 else f"{body.label.strip()} · {Path(doc.filename).stem}"
+        order += 1
+        resume = Resume(
+            label=label[:120],
+            filename=doc.filename,
+            file_type=Path(doc.filename).suffix.lower().lstrip("."),
+            file_path=_store_file(doc.filename, doc.data),
+            extracted_text=doc.text,
+            content_hash=content_hash(doc.text),
+            source_url=doc.url,
+            track_tags=[t.strip() for t in body.track_tags if t.strip()],
+            standing_context=context,
+            tab_order=order,
+        )
+        session.add(resume)
+        created.append(resume)
+    await session.commit()
+    return [await to_out(session, r) for r in created]
+
+
+@router.post("/{resume_id}/refresh", response_model=ResumeOut)
+async def refresh_resume(session: Session, resume_id: int) -> ResumeOut:
+    resume = await get_resume_or_404(session, resume_id)
+    if not resume.source_url:
+        raise HTTPException(400, "This resume was uploaded as a file, not imported from a URL")
+    with _remote_errors():
+        async with httpx.AsyncClient(timeout=30) as client:
+            await refresh_from_source(session, client, resume)
     return await to_out(session, resume)
 
 

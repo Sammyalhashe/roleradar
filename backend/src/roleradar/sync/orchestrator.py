@@ -9,6 +9,7 @@ from roleradar import db, ingest, ranking
 from roleradar.ai import discovery
 from roleradar.ai.providers import LLMProvider, build_provider
 from roleradar.api.deps import active_provider_row, load_app_settings, provider_config
+from roleradar.api.resumes import refresh_from_source
 from roleradar.config import get_settings
 from roleradar.models import (
     AppSetting,
@@ -138,13 +139,14 @@ async def _verify_all() -> None:
 async def _run(run_id: int, request: SyncRequest) -> None:
     progress = _Progress(run_id)
     try:
-        async with db.sessionmaker()() as session:
-            app_settings = await load_app_settings(session)
-            provider_row = await active_provider_row(session)
-            provider = build_provider(provider_config(provider_row)) if provider_row else None
-            resumes = await _target_resumes(session, request.resume_ids)
-
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+            await _refresh_url_resumes(progress, client, request.resume_ids)
+            async with db.sessionmaker()() as session:
+                app_settings = await load_app_settings(session)
+                provider_row = await active_provider_row(session)
+                provider = build_provider(provider_config(provider_row)) if provider_row else None
+                resumes = await _target_resumes(session, request.resume_ids)
+
             if request.scrape:
                 await _scrape(progress, client, app_settings, request.company_ids)
                 await _refilter(progress, app_settings)
@@ -172,6 +174,23 @@ async def _run(run_id: int, request: SyncRequest) -> None:
         await progress.update(
             f"Failed: {e}", status="failed", phase="done", error=str(e), finished_at=datetime.now(UTC)
         )
+
+
+async def _refresh_url_resumes(progress: _Progress, client, resume_ids: list[int] | None) -> None:
+    async with db.sessionmaker()() as session:
+        targets = [r for r in await _target_resumes(session, resume_ids) if r.source_url]
+        if not targets:
+            return
+        await progress.update(f"Refreshing {len(targets)} resume(s) from their URLs", phase="resumes")
+        for resume in targets:
+            label = resume.label
+            try:
+                if await refresh_from_source(session, client, resume):
+                    await progress.update(f"Resume {label} updated from {resume.source_url}")
+            except Exception as e:  # noqa: BLE001 - an unreachable resume host must not fail the sync
+                await session.rollback()
+                log.warning("refreshing resume %s failed: %s", label, e)
+                await progress.update(f"Resume {label}: refresh failed ({e}); keeping the stored copy")
 
 
 async def _target_resumes(session, resume_ids: list[int] | None) -> list[Resume]:

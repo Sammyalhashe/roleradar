@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from roleradar.config import get_settings
@@ -33,10 +33,26 @@ def init_engine(url: str | None = None) -> AsyncEngine:
     return _engine
 
 
+def _add_missing_nullable_columns(sync_conn) -> None:
+    # create_all never alters existing tables; this upgrades older databases in place.
+    existing_tables = set(inspect(sync_conn).get_table_names())
+    for table in Base.metadata.sorted_tables:
+        if table.name not in existing_tables:
+            continue
+        present = {col["name"] for col in inspect(sync_conn).get_columns(table.name)}
+        for column in table.columns:
+            if column.name not in present and column.nullable:
+                column_type = column.type.compile(dialect=sync_conn.dialect)
+                sync_conn.execute(
+                    text(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {column_type}')
+                )
+
+
 async def create_all() -> None:
     assert _engine is not None
     async with _engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_add_missing_nullable_columns)
 
 
 def sessionmaker() -> async_sessionmaker[AsyncSession]:

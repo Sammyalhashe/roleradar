@@ -4,6 +4,7 @@ import json
 import re
 import socket
 from contextlib import aclosing
+from dataclasses import dataclass
 from functools import partial
 from urllib.parse import urljoin, urlsplit
 
@@ -120,41 +121,83 @@ def _pinned_request(client: httpx.AsyncClient, url: str, pinned_ip: str | None) 
     )
 
 
-async def _read_capped(resp: httpx.Response) -> bytes:
+class FetchError(RuntimeError):
+    pass
+
+
+class FetchTooLargeError(FetchError):
+    pass
+
+
+@dataclass(frozen=True)
+class Fetched:
+    url: str
+    content_type: str
+    encoding: str
+    body: bytes
+
+    @property
+    def text(self) -> str:
+        return self.body.decode(self.encoding, errors="replace")
+
+    @property
+    def is_html(self) -> bool:
+        return "html" in self.content_type or self.text.lstrip()[:15].lower().startswith(
+            ("<!doctype", "<html")
+        )
+
+
+async def _read_capped(resp: httpx.Response, max_bytes: int, truncate: bool) -> bytes:
     chunks, size = [], 0
     async for chunk in resp.aiter_bytes():
         chunks.append(chunk)
         size += len(chunk)
-        if size >= MAX_BODY_BYTES:
+        if size > max_bytes:
+            if not truncate:
+                raise FetchTooLargeError(f"response exceeds {max_bytes} bytes")
             break
-    return b"".join(chunks)[:MAX_BODY_BYTES]
+    return b"".join(chunks)[:max_bytes]
+
+
+async def fetch_bytes(
+    client: httpx.AsyncClient,
+    url: str,
+    allowed: set[tuple[str, int]] = frozenset(),
+    *,
+    max_bytes: int | None = None,
+    truncate: bool = True,
+) -> Fetched:
+    """SSRF-guarded GET following redirects; raises BlockedURLError, FetchError or TimeoutError."""
+    max_bytes = MAX_BODY_BYTES if max_bytes is None else max_bytes
+    async with asyncio.timeout(FETCH_DEADLINE_S):
+        for _ in range(MAX_REDIRECTS + 1):
+            pinned_ip = await ensure_public_url(url, allowed)
+            request = _pinned_request(client, url, pinned_ip)
+            async with aclosing(await client.send(request, stream=True, follow_redirects=False)) as resp:
+                if resp.is_redirect:
+                    url = urljoin(url, resp.headers.get("location", ""))
+                    continue
+                if resp.status_code >= 400:
+                    raise FetchError(f"HTTP {resp.status_code} fetching {url}")
+                return Fetched(
+                    url=url,
+                    content_type=resp.headers.get("content-type", "").lower(),
+                    encoding=resp.encoding or "utf-8",
+                    body=await _read_capped(resp, max_bytes, truncate),
+                )
+        raise FetchError("too many redirects")
 
 
 async def fetch_page(client: httpx.AsyncClient, url: str, allowed: set[tuple[str, int]] = frozenset()) -> str:
     try:
-        async with asyncio.timeout(FETCH_DEADLINE_S):
-            for _ in range(MAX_REDIRECTS + 1):
-                pinned_ip = await ensure_public_url(url, allowed)
-                request = _pinned_request(client, url, pinned_ip)
-                async with aclosing(await client.send(request, stream=True, follow_redirects=False)) as resp:
-                    if resp.is_redirect:
-                        url = urljoin(url, resp.headers.get("location", ""))
-                        continue
-                    if resp.status_code >= 400:
-                        return f"error: HTTP {resp.status_code} fetching {url}"
-                    content_type = resp.headers.get("content-type", "")
-                    raw_body = await _read_capped(resp)
-                    encoding = resp.encoding or "utf-8"
-                break
-            else:
-                return "error: too many redirects"
+        fetched = await fetch_bytes(client, url, allowed)
     except BlockedURLError as e:
         return f"error: blocked URL ({e})"
+    except FetchError as e:
+        return f"error: {e}"
     except TimeoutError:
         return f"error: timed out fetching {url}"
-    body = raw_body.decode(encoding, errors="replace")
-    is_html = "html" in content_type or body.lstrip()[:15].lower().startswith(("<!doctype", "<html"))
-    return _truncate(html_to_text(body) if is_html else body)
+    return _truncate(html_to_text(fetched.text) if fetched.is_html else fetched.text)
 
 
 async def query_hn_jobs(client: httpx.AsyncClient, keywords: str) -> str:

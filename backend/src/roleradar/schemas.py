@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 from roleradar.config import get_settings
 from roleradar.models import JobStatusValue, ProviderType, Verdict, WorkMode
@@ -31,6 +31,7 @@ class ResumeOut(ORM):
     filename: str
     file_type: str
     content_hash: str
+    source_url: str | None = None
     track_tags: list[str]
     standing_context: str
     tab_order: int
@@ -39,6 +40,13 @@ class ResumeOut(ORM):
     stale_ranking_count: int = 0
     created_at: datetime
     updated_at: datetime
+
+
+class ResumeFromUrl(BaseModel):
+    url: HttpUrl
+    label: str = Field(min_length=1, max_length=120)
+    track_tags: list[str] = Field(default_factory=list)
+    standing_context: str | None = None
 
 
 class ResumeUpdate(BaseModel):

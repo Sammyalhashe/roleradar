@@ -82,6 +82,7 @@ class Resume(Base):
     file_path: Mapped[str] = mapped_column(String(512))
     extracted_text: Mapped[str] = mapped_column(Text)
     content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True, default=None)
     track_tags: Mapped[list[str]] = mapped_column(default=list)
     standing_context: Mapped[str] = mapped_column(Text, default="")
     tab_order: Mapped[int] = mapped_column(Integer, default=0)

@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     claude_bin: str | None = None
     codex_bin: str | None = None
     allowed_hosts: str = "*"
+    # host:port pairs resume URLs may fetch even though they resolve to private addresses
+    fetch_allowed_hosts: str = ""
     sync_interval_minutes: int = 0
     api_base_for_scheduler: str = "http://127.0.0.1:8420"
     skip_seed_verification: bool = False
@@ -40,6 +42,15 @@ class Settings(BaseSettings):
     @property
     def allowed_host_list(self) -> list[str]:
         return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()] or ["*"]
+
+    @property
+    def fetch_allowed_host_ports(self) -> set[tuple[str, int]]:
+        pairs = set()
+        for entry in self.fetch_allowed_hosts.split(","):
+            host, _, port = entry.strip().rpartition(":")
+            if host and port.isdigit():
+                pairs.add((host.lower(), int(port)))
+        return pairs
 
     @property
     def enabled_cli_providers(self) -> set[str]:
