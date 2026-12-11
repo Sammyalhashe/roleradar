@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     lever_base: str = "https://api.lever.co"
     hn_algolia_base: str = "https://hn.algolia.com"
     builtin_base: str = "https://builtin.com"
+    leetcode_liquidslr_base: str = (
+        "https://raw.githubusercontent.com/liquidslr/leetcode-company-wise-problems/main"
+    )
+    leetcode_snehasishroy_base: str = (
+        "https://raw.githubusercontent.com/snehasishroy/leetcode-companywise-interview-questions/master"
+    )
 
     @property
     def db_path(self) -> Path:

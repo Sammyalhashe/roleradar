@@ -15,6 +15,9 @@ on your "Crypto Infra" resume, and the two scores never mix.
   file, label, tags or standing context, or the comp baseline, marks its rankings stale.
 - **Bring your own AI.** Local models (Ollama, vLLM, llama.cpp, LM Studio), OpenRouter, Anthropic,
   OpenAI, Venice, or the Claude Code and Codex CLIs installed on the server.
+- **Interview prep per job.** Company-tagged LeetCode problems, a concept checklist for the role,
+  and interview questions people reported, each with its source link, plus what to focus on given
+  this resume's gaps.
 - **AI discovery.** An agent with web search and board-probing tools finds open roles and the correct
   board for companies whose board could not be verified.
 - **Local-first.** One FastAPI process, one SQLite file, one Svelte SPA. API keys are encrypted at
@@ -33,6 +36,7 @@ For the design, data model and internals, see [README.org](README.org).
 - [Scripts](#scripts)
 - [Configuration](#configuration)
 - [Configuring AI providers](#configuring-ai-providers)
+- [Interview prep](#interview-prep)
 - [Adding target companies](#adding-target-companies)
 - [Deployment](#deployment)
 - [Backups](#backups)
@@ -141,6 +145,8 @@ directory. Every variable is optional.
 | `ROLERADAR_LEVER_BASE`            | `https://api.lever.co`           | Lever API base URL. |
 | `ROLERADAR_HN_ALGOLIA_BASE`       | `https://hn.algolia.com`         | Hacker News Algolia base URL. |
 | `ROLERADAR_BUILTIN_BASE`          | `https://builtin.com`            | BuiltIn base URL. |
+| `ROLERADAR_LEETCODE_LIQUIDSLR_BASE` | raw GitHub URL of `liquidslr/leetcode-company-wise-problems` (`main`) | Base URL for the first LeetCode company dataset. |
+| `ROLERADAR_LEETCODE_SNEHASISHROY_BASE` | raw GitHub URL of `snehasishroy/leetcode-companywise-interview-questions` (`master`) | Base URL for the second LeetCode company dataset. |
 | `ROLERADAR_FRONTEND_DIST`         | `<repo>/frontend/dist`           | Directory with the built SPA. The API serves it when `index.html` exists. Read directly from the environment, not from `.env`. |
 | `ROLERADAR_DISABLE_PLAYWRIGHT`    | unset                            | Set to `1` to disable the headless Chromium fallback for `custom` boards. Read directly from the environment, not from `.env`. |
 | `PORT`                            | `8420`                           | Port for uvicorn in the Docker image, the Nix package, `roleradar.service` and `devenv`. |
@@ -348,6 +354,31 @@ discovery agent. It is the way to get web search with `local` models.
 
 The agent's `fetch_page` tool refuses URLs that resolve to private or loopback addresses. The
 configured SearXNG host and port are exempt, so SearXNG can live on your LAN.
+
+## Interview prep
+
+Open a job and click **Prepare interview pack**. The pack belongs to the job, so every resume tab
+sees the same one. It builds in the background, usually in under a minute; web research can take a
+couple of minutes. You can close the drawer while it works.
+
+| Section | Source | Needs |
+|---------|--------|-------|
+| **For this resume** | The active provider, from this resume's ranking watch-outs and the concept list | A ranking of this job for this resume. Click **Tailor to this resume** if it is missing. |
+| **Concepts to study** | The active provider, from the job description | An active provider |
+| **Reported questions** | The active provider's web search: interview reports on LeetCode Discuss, Blind, Reddit, Glassdoor and GeeksforGeeks | Web search on the provider, or a SearXNG URL for `local` |
+| **LeetCode (company-tagged)** | Two public GitHub datasets, merged, top 25 by frequency | Nothing. It works without a provider. |
+
+Questions without a source URL are dropped. When the provider returns citations, a question whose
+link is not among them is kept but tagged **unverified**. Check sources before you rely on them.
+
+Each section fails on its own: a missing provider or web search shows a note instead of the section.
+The pack is cached until you click **Regenerate**. It is flagged when the posting changes, and the
+focus section is flagged when the resume changes.
+
+LeetCode lists are looked up by company name, with corporate suffixes and parentheticals stripped
+and a few aliases (for example Hudson River Trading is `hrt`). A company in neither dataset gets a
+note. The datasets have no license, so RoleRadar stores only titles, links, difficulty, frequency
+and topics, and links to LeetCode for the problems.
 
 ## Adding target companies
 

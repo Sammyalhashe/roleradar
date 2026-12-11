@@ -106,6 +106,7 @@ HTML.
 |-----------+-----------|
 | system    | =GET /api/health=, =GET /api/status=, =GET /api/settings=, =PUT /api/settings= |
 | resumes   | =GET /api/resumes/defaults=, =GET /api/resumes=, =POST /api/resumes= (multipart), =GET PATCH DELETE /api/resumes/{id}=, =PUT /api/resumes/{id}/file=, =POST /api/resumes/reorder= |
+| prep      | =GET POST /api/resumes/{id}/jobs/{job_id}/prep= (=POST= is 202, =?force=true= regenerates), =POST /api/resumes/{id}/jobs/{job_id}/prep/focus= |
 | jobs      | =GET /api/resumes/{id}/jobs=, =GET /api/resumes/{id}/jobs/{job_id}=, =PUT /api/resumes/{id}/jobs/{job_id}/status=, =POST /api/resumes/{id}/jobs/{job_id}/rescore=, =GET /api/jobs/{job_id}/compare= (query parameters =a= and =b= are resume IDs), =PUT /api/jobs/{job_id}/prefilter-override= |
 | companies | =GET POST /api/companies=, =PATCH DELETE /api/companies/{id}=, =POST /api/companies/verify= |
 | providers | =GET /api/providers/types=, =GET POST /api/providers=, =PATCH DELETE /api/providers/{id}=, =POST /api/providers/{id}/activate=, =POST /api/providers/{id}/test=, =POST /api/providers/test= |
@@ -126,6 +127,8 @@ tables with =ALTER TABLE … ADD COLUMN=, so older databases upgrade in place.
   resumes 1---* rankings *---1 jobs *---1 companies
      |                          |
      +---* job_status *---------+            providers      app_settings      sync_runs
+     |                          |
+     +---* interview_prep_focus *---1 interview_preps 1---1 jobs
 #+end_src
 
 ** Tables
@@ -139,6 +142,8 @@ tables with =ALTER TABLE … ADD COLUMN=, so older databases upgrade in place.
 | =rankings=     | =id=, =resume_id=, =job_id=, =resume_hash=, =job_hash=, =provider=, =model=, =fit_score=, =verdict=, =comp_reality_check=, =comp_viability=, =why_it_fits_this_resume=, =buzzword_decode= (JSON), =missing_or_watchouts= (JSON), =raw= (JSON), =created_at= | =UNIQUE (resume_id, job_id, resume_hash, job_hash, provider, model)= as =uq_ranking_cache=. =resume_hash= holds the profile hash described below, not =resumes.content_hash=. Index on =(resume_id, job_id)=. Foreign keys cascade. |
 | =providers=    | =id=, =type=, =name=, =base_url=, =api_key_enc=, =model=, =web_search=, =timeout_s=, =concurrency=, =extra= (JSON), =is_active=, =last_test_ok=, =last_test_message= | At most one active provider. The code enforces it by clearing =is_active= on all rows before it sets one. There is no database constraint. =api_key_enc= is prefixed =fernet:= or =plain:=. |
 | =app_settings= | =key=, =value= (JSON) | Key =app= holds the SearXNG URL, comp baseline, sync interval, prefilter settings, discovery toggle and ranking cap. Key =watchlist_seeded= records that first-boot seeding has run. |
+| =interview_preps= | =id=, =job_id=, =job_hash=, =provider=, =model=, =status=, =error=, =leetcode= (JSON), =concepts= (JSON), =questions= (JSON), =notes= (JSON), =created_at=, =updated_at= | One per job: =job_id= is unique and cascades. =status= is =pending=, =ready= or =failed=. =job_hash= is the job's =content_hash= when built; a mismatch marks the pack stale. |
+| =interview_prep_focus= | =id=, =prep_id=, =resume_id=, =resume_hash=, =items= (JSON), =created_at= | =UNIQUE (prep_id, resume_id)= as =uq_prep_focus=. Both foreign keys cascade, and regenerating the pack deletes its focus rows. =resume_hash= is the ranking profile hash it was built from. |
 | =sync_runs=    | =id=, =status=, =phase=, =options= (JSON), =progress_done=, =progress_total=, =stats= (JSON), =log= (JSON list), =error=, =started_at=, =finished_at= | =status= is =running=, =succeeded=, =failed= or =cancelled=. |
 
 ** Per-resume isolation
@@ -550,6 +555,38 @@ The output fields are deliberately candid:
 
 The comp baseline is an app setting, not a resume property, and the prompt states it as the user's
 current all-cash compensation.
+
+** Interview prep
+
+=prep/= builds a per-job pack on demand. =runner.start= creates or resets the =interview_preps= row
+as =pending= and runs the work in an =asyncio= task, because a web-search agent run can outlast the
+roughly 100 second request timeout of a Cloudflare tunnel. The UI polls every 3 seconds while the
+pack is pending. A pending row younger than 15 minutes is returned rather than started again, and
+startup marks leftover pending rows =failed=, as for sync runs.
+
+The runner reads what it needs in one session, calls the network with no session open, and writes in
+a fresh one, so no SQLite read snapshot is held across a slow AI call. API handlers roll back before
+re-reading a row the runner may have committed.
+
+=generate.build_pack= runs three sections concurrently, and each records a note instead of failing
+the pack:
+
+- *LeetCode* (=leetcode.py=): reads =<Company>/5. All.csv= from liquidslr and =<slug>/all.csv= from
+  snehasishroy over raw GitHub, trying name candidates in order (as given, without corporate suffixes
+  or parentheticals, then aliases). A 404 tries the next candidate; other errors raise. Rows merge by
+  LeetCode problem slug with the higher frequency, and topics from liquidslr. Neither dataset has a
+  license, so only metadata is stored.
+- *Concepts*: one =complete_json= call over the job prompt, at most 12 items, core first.
+- *Questions*: =run_agent= with the discovery tool set, so =local= gets =searxng_search=. Its text is
+  parsed with =parse_checked=, with a =complete_json= repair round trip. Items need an http(s)
+  =source_url= and are deduplicated by text. An item whose host is not among the provider's citations
+  is marked =unverified=. It is skipped with a note when the provider cannot search.
+
+The pack is =failed= only when every section fails. After the pack, the runner builds the focus for
+the resume that asked, from its ranking's =missing_or_watchouts= (the ranking whose =resume_hash=
+matches the current profile hash, else the latest), the concept list and a resume excerpt.
+=POST .../prep/focus= does the same synchronously for any other resume and returns 409 when there is
+no pack, provider or ranking.
 
 * Security
 :PROPERTIES:

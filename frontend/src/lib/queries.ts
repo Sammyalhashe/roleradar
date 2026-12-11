@@ -11,6 +11,7 @@ export const queryKeys = {
   jobs: (resumeId: number) => ['jobs', resumeId] as const,
   jobList: (resumeId: number, query: JobsQuery) => ['jobs', resumeId, 'list', query] as const,
   job: (resumeId: number, jobId: number) => ['jobs', resumeId, 'detail', jobId] as const,
+  prep: (resumeId: number, jobId: number) => ['prep', resumeId, jobId] as const,
   compare: (jobId: number, a: number, b: number) => ['compare', jobId, a, b] as const,
   companies: ['companies'] as const,
   providers: ['providers'] as const,

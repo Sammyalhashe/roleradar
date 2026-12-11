@@ -10,6 +10,7 @@ import type {
   JobList,
   JobSort,
   JobStatus,
+  PrepOut,
   ProviderCreate,
   ProviderOut,
   ProviderTypeInfo,
@@ -148,6 +149,11 @@ export const api = {
     request<JobDetail>('PUT', `${jobPath(resumeId, jobId)}/status`, { json: { status } }),
   rescoreJob: (resumeId: number, jobId: number) =>
     request<JobDetail>('POST', `${jobPath(resumeId, jobId)}/rescore`),
+  prep: (resumeId: number, jobId: number) => request<PrepOut | null>('GET', `${jobPath(resumeId, jobId)}/prep`),
+  startPrep: (resumeId: number, jobId: number, force = false) =>
+    request<PrepOut>('POST', `${jobPath(resumeId, jobId)}/prep${force ? '?force=true' : ''}`),
+  buildPrepFocus: (resumeId: number, jobId: number) =>
+    request<PrepOut>('POST', `${jobPath(resumeId, jobId)}/prep/focus`),
   compareJob: (jobId: number, a: number, b: number) =>
     request<JobCompare>('GET', `/api/jobs/${jobId}/compare?a=${a}&b=${b}`),
   overridePrefilter: (jobId: number, override: boolean) =>

@@ -131,6 +131,53 @@ class JobDetail(JobRow):
     description: str
 
 
+class LeetCodeProblem(BaseModel):
+    title: str
+    url: str
+    difficulty: str
+    frequency: float
+    topics: list[str]
+    sources: list[str]
+
+
+class PrepConcept(BaseModel):
+    concept: str
+    why: str
+    priority: Literal["core", "useful"]
+
+
+class PrepQuestion(BaseModel):
+    question: str
+    kind: str
+    source_url: str
+    source_title: str
+    unverified: bool = False
+
+
+class PrepFocusItem(BaseModel):
+    concept: str
+    why: str
+    action: str
+
+
+class PrepOut(BaseModel):
+    id: int
+    job_id: int
+    status: Literal["pending", "ready", "failed"]
+    error: str | None
+    provider: str | None
+    model: str | None
+    leetcode: list[LeetCodeProblem]
+    concepts: list[PrepConcept]
+    questions: list[PrepQuestion]
+    notes: list[str]
+    stale: bool
+    focus: list[PrepFocusItem] | None
+    focus_stale: bool
+    leetcode_credits: dict[str, str]
+    updated_at: datetime
+
+
 class JobList(BaseModel):
     resume_id: int
     total: int

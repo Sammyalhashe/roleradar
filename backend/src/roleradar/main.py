@@ -8,8 +8,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from roleradar import db, secrets_store
-from roleradar.api import companies, jobs, providers, resumes, sync, system
+from roleradar.api import companies, jobs, prep, providers, resumes, sync, system
 from roleradar.config import get_settings
+from roleradar.prep import runner as prep_runner
 from roleradar.sync import orchestrator
 from roleradar.tls import use_system_trust_store
 
@@ -24,6 +25,7 @@ async def lifespan(_app: FastAPI):
     await db.create_all()
     secrets_store.warn_if_plaintext()
     await orchestrator.recover_interrupted()
+    await prep_runner.recover_interrupted()
     await orchestrator.on_startup()
     yield
 
@@ -31,7 +33,7 @@ async def lifespan(_app: FastAPI):
 def create_app(frontend_dist: Path | None = None) -> FastAPI:
     app = FastAPI(title="RoleRadar", version="0.1.0", lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=get_settings().allowed_host_list)
-    for module in (system, resumes, jobs, companies, providers, sync):
+    for module in (system, resumes, jobs, prep, companies, providers, sync):
         app.include_router(module.router)
 
     dist = frontend_dist or Path(__import__("os").environ.get("ROLERADAR_FRONTEND_DIST", FRONTEND_DIST))

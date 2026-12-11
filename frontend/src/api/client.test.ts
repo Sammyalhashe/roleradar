@@ -89,6 +89,25 @@ describe('request handling', () => {
     expect([refreshUrl, refreshInit.method]).toEqual(['/api/resumes/7/refresh', 'POST'])
   })
 
+  it('reads, starts, force-regenerates and tailors interview prep', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response('null', { status: 200 })))
+    vi.stubGlobal('fetch', fetchMock)
+    await api.prep(2, 9)
+    await api.startPrep(2, 9)
+    await api.startPrep(2, 9, true)
+    await api.buildPrepFocus(2, 9)
+    const calls = (fetchMock.mock.calls as [string, RequestInit | undefined][]).map(([url, init]) => [
+      init?.method ?? 'GET',
+      url,
+    ])
+    expect(calls).toEqual([
+      ['GET', '/api/resumes/2/jobs/9/prep'],
+      ['POST', '/api/resumes/2/jobs/9/prep'],
+      ['POST', '/api/resumes/2/jobs/9/prep?force=true'],
+      ['POST', '/api/resumes/2/jobs/9/prep/focus'],
+    ])
+  })
+
   it('sends the sync re-rank body for one resume', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 202 }))
     vi.stubGlobal('fetch', fetchMock)

@@ -977,6 +977,175 @@
         }
       }
     },
+    "/api/resumes/{resume_id}/jobs/{job_id}/prep": {
+      "get": {
+        "tags": [
+          "prep"
+        ],
+        "summary": "Get Prep",
+        "operationId": "get_prep_api_resumes__resume_id__jobs__job_id__prep_get",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PrepOut"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Prep Api Resumes  Resume Id  Jobs  Job Id  Prep Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "prep"
+        ],
+        "summary": "Start Prep",
+        "operationId": "start_prep_api_resumes__resume_id__jobs__job_id__prep_post",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Force"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/resumes/{resume_id}/jobs/{job_id}/prep/focus": {
+      "post": {
+        "tags": [
+          "prep"
+        ],
+        "summary": "Build Focus",
+        "operationId": "build_focus_api_resumes__resume_id__jobs__job_id__prep_focus_post",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/companies": {
       "get": {
         "tags": [
@@ -2560,6 +2729,50 @@
         ],
         "title": "JobStatusValue"
       },
+      "LeetCodeProblem": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "difficulty": {
+            "type": "string",
+            "title": "Difficulty"
+          },
+          "frequency": {
+            "type": "number",
+            "title": "Frequency"
+          },
+          "topics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Topics"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "url",
+          "difficulty",
+          "frequency",
+          "topics",
+          "sources"
+        ],
+        "title": "LeetCodeProblem"
+      },
       "PrefilterOverride": {
         "properties": {
           "override": {
@@ -2572,6 +2785,224 @@
           "override"
         ],
         "title": "PrefilterOverride"
+      },
+      "PrepConcept": {
+        "properties": {
+          "concept": {
+            "type": "string",
+            "title": "Concept"
+          },
+          "why": {
+            "type": "string",
+            "title": "Why"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "core",
+              "useful"
+            ],
+            "title": "Priority"
+          }
+        },
+        "type": "object",
+        "required": [
+          "concept",
+          "why",
+          "priority"
+        ],
+        "title": "PrepConcept"
+      },
+      "PrepFocusItem": {
+        "properties": {
+          "concept": {
+            "type": "string",
+            "title": "Concept"
+          },
+          "why": {
+            "type": "string",
+            "title": "Why"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          }
+        },
+        "type": "object",
+        "required": [
+          "concept",
+          "why",
+          "action"
+        ],
+        "title": "PrepFocusItem"
+      },
+      "PrepOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "job_id": {
+            "type": "integer",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "ready",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "leetcode": {
+            "items": {
+              "$ref": "#/components/schemas/LeetCodeProblem"
+            },
+            "type": "array",
+            "title": "Leetcode"
+          },
+          "concepts": {
+            "items": {
+              "$ref": "#/components/schemas/PrepConcept"
+            },
+            "type": "array",
+            "title": "Concepts"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/PrepQuestion"
+            },
+            "type": "array",
+            "title": "Questions"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "focus": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PrepFocusItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus"
+          },
+          "focus_stale": {
+            "type": "boolean",
+            "title": "Focus Stale"
+          },
+          "leetcode_credits": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Leetcode Credits"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "job_id",
+          "status",
+          "error",
+          "provider",
+          "model",
+          "leetcode",
+          "concepts",
+          "questions",
+          "notes",
+          "stale",
+          "focus",
+          "focus_stale",
+          "leetcode_credits",
+          "updated_at"
+        ],
+        "title": "PrepOut"
+      },
+      "PrepQuestion": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "source_title": {
+            "type": "string",
+            "title": "Source Title"
+          },
+          "unverified": {
+            "type": "boolean",
+            "title": "Unverified",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "question",
+          "kind",
+          "source_url",
+          "source_title"
+        ],
+        "title": "PrepQuestion"
       },
       "ProviderCreate": {
         "properties": {

@@ -280,6 +280,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/resumes/{resume_id}/jobs/{job_id}/prep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Prep */
+        get: operations["get_prep_api_resumes__resume_id__jobs__job_id__prep_get"];
+        put?: never;
+        /** Start Prep */
+        post: operations["start_prep_api_resumes__resume_id__jobs__job_id__prep_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/resumes/{resume_id}/jobs/{job_id}/prep/focus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Build Focus */
+        post: operations["build_focus_api_resumes__resume_id__jobs__job_id__prep_focus_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/companies": {
         parameters: {
             query?: never;
@@ -825,10 +860,103 @@ export interface components {
          * @enum {string}
          */
         JobStatusValue: "unreviewed" | "saved" | "applied" | "dismissed";
+        /** LeetCodeProblem */
+        LeetCodeProblem: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /** Difficulty */
+            difficulty: string;
+            /** Frequency */
+            frequency: number;
+            /** Topics */
+            topics: string[];
+            /** Sources */
+            sources: string[];
+        };
         /** PrefilterOverride */
         PrefilterOverride: {
             /** Override */
             override: boolean;
+        };
+        /** PrepConcept */
+        PrepConcept: {
+            /** Concept */
+            concept: string;
+            /** Why */
+            why: string;
+            /**
+             * Priority
+             * @enum {string}
+             */
+            priority: "core" | "useful";
+        };
+        /** PrepFocusItem */
+        PrepFocusItem: {
+            /** Concept */
+            concept: string;
+            /** Why */
+            why: string;
+            /** Action */
+            action: string;
+        };
+        /** PrepOut */
+        PrepOut: {
+            /** Id */
+            id: number;
+            /** Job Id */
+            job_id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "ready" | "failed";
+            /** Error */
+            error: string | null;
+            /** Provider */
+            provider: string | null;
+            /** Model */
+            model: string | null;
+            /** Leetcode */
+            leetcode: components["schemas"]["LeetCodeProblem"][];
+            /** Concepts */
+            concepts: components["schemas"]["PrepConcept"][];
+            /** Questions */
+            questions: components["schemas"]["PrepQuestion"][];
+            /** Notes */
+            notes: string[];
+            /** Stale */
+            stale: boolean;
+            /** Focus */
+            focus: components["schemas"]["PrepFocusItem"][] | null;
+            /** Focus Stale */
+            focus_stale: boolean;
+            /** Leetcode Credits */
+            leetcode_credits: {
+                [key: string]: string;
+            };
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** PrepQuestion */
+        PrepQuestion: {
+            /** Question */
+            question: string;
+            /** Kind */
+            kind: string;
+            /** Source Url */
+            source_url: string;
+            /** Source Title */
+            source_title: string;
+            /**
+             * Unverified
+             * @default false
+             */
+            unverified: boolean;
         };
         /** ProviderCreate */
         ProviderCreate: {
@@ -1772,6 +1900,104 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_prep_api_resumes__resume_id__jobs__job_id__prep_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrepOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_prep_api_resumes__resume_id__jobs__job_id__prep_post: {
+        parameters: {
+            query?: {
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                resume_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrepOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    build_focus_api_resumes__resume_id__jobs__job_id__prep_focus_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrepOut"];
+                };
             };
             /** @description Validation Error */
             422: {

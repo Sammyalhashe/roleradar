@@ -5,6 +5,7 @@
   import { WORK_MODE_LABELS, formatDate } from '../lib/format'
   import { queryKeys } from '../lib/queries'
   import CompareView from './CompareView.svelte'
+  import InterviewPrep from './InterviewPrep.svelte'
   import RankingDetail from './RankingDetail.svelte'
 
   interface Props {
@@ -129,6 +130,8 @@
       {/if}
 
       <RankingDetail ranking={detail.ranking ?? null} />
+
+      <InterviewPrep {resumeId} {jobId} />
 
       {#if otherResumes.length > 0}
         <div class="flex items-center gap-2 font-mono text-xs">

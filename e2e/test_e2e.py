@@ -5,7 +5,15 @@ from pathlib import Path
 import httpx
 from playwright.sync_api import Locator, Page, expect
 
-from mock_server import API_KEY, DISCOVERED_TITLE, MODEL, MockWorld
+from mock_server import (
+    API_KEY,
+    DISCOVERED_TITLE,
+    MODEL,
+    PREP_CONCEPT,
+    PREP_FOCUS_ACTION,
+    PREP_QUESTION,
+    MockWorld,
+)
 
 TRADING_LABEL = "Low-Latency Trading"
 CRYPTO_LABEL = "Crypto Infra"
@@ -224,3 +232,40 @@ def test_import_resumes_from_url_creates_one_tab_per_pdf(
     expect(page.get_by_test_id("resume-source-url")).to_have_text(f"{mock_world.url}/cv/systems.pdf")
     page.get_by_test_id("resume-refresh").click()
     expect(page.get_by_test_id("resume-refresh-result")).to_have_text("Already up to date.")
+
+
+def test_interview_prep_pack_shows_every_section(page: Page, api_app_url: str, mock_world: MockWorld) -> None:
+    api = httpx.Client(base_url=api_app_url, timeout=10)
+    api.post(
+        "/api/providers",
+        json={
+            "type": "local",
+            "name": "E2E Mock",
+            "base_url": f"{mock_world.url}/v1",
+            "model": MODEL,
+            "api_key": API_KEY,
+        },
+    ).raise_for_status()
+    app_settings = api.get("/api/settings").json() | {"searxng_url": mock_world.url}
+    api.put("/api/settings", json=app_settings).raise_for_status()
+    api.post(
+        "/api/resumes",
+        files={"file": ("prep.txt", b"C++ kernel bypass engineer", "text/plain")},
+        data={"label": "Prep Resume"},
+    ).raise_for_status()
+    api.post("/api/sync", json={"scrape": True, "discover": False, "rank": True}).raise_for_status()
+    assert wait_for_sync(api_app_url)["status"] == "succeeded"
+
+    page.goto(api_app_url)
+    page.get_by_test_id("job-row").filter(has_text="Senior C++ Low-Latency Trading Engineer").click()
+    page.get_by_test_id("prep-start").click()
+
+    expect(page.get_by_test_id("prep-concepts")).to_contain_text(PREP_CONCEPT, timeout=20_000)
+    expect(page.get_by_test_id("prep-questions")).to_contain_text(PREP_QUESTION)
+    expect(page.get_by_test_id("prep-questions").get_by_role("link", name="Onsite report")).to_have_attribute(
+        "href", f"{mock_world.url}/reports/1"
+    )
+    expect(page.get_by_test_id("prep-leetcode")).to_contain_text("LRU Cache")
+    expect(page.get_by_test_id("prep-leetcode")).to_contain_text("Two Sum")
+    expect(page.get_by_test_id("prep-focus")).to_contain_text(PREP_FOCUS_ACTION)
+    expect(page.get_by_test_id("prep-note")).to_have_count(0)

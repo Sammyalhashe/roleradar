@@ -38,6 +38,18 @@ SCORING_VOCABULARY = (
 )
 DISCOVERED_TITLE = "Platform Engineer"
 DISCOVERED_COMPANY = "Discovery Co"
+PREP_COMPANY, PREP_COMPANY_SLUG = "Mock HFT", "mock-hft"
+PREP_CONCEPT = "C++ memory model"
+PREP_QUESTION = "Design a market data feed handler"
+PREP_FOCUS_ACTION = "Ask about the comp band early"
+LEETCODE_LIQUIDSLR_CSV = (
+    "Difficulty,Title,Frequency,Acceptance Rate,Link,Topics\n"
+    'MEDIUM,LRU Cache,88.0,0.4,https://leetcode.com/problems/lru-cache,"Design, Hash Table"\n'
+)
+LEETCODE_SNEHASISHROY_CSV = (
+    "ID,URL,Title,Difficulty,Acceptance %,Frequency %\n"
+    "1,https://leetcode.com/problems/two-sum/,Two Sum,Easy,50.0%,40.0%\n"
+)
 
 
 @dataclass(frozen=True)
@@ -178,6 +190,28 @@ def _discovery_reply(messages: list[dict[str, Any]], base_url: str) -> dict[str,
     return {"role": "assistant", "content": json.dumps(found)}
 
 
+def _prep_reply(system: str, base_url: str) -> tuple[str, dict[str, Any]] | None:
+    if "interview concept checklist" in system:
+        return "prep_concepts", {
+            "concepts": [
+                {"concept": PREP_CONCEPT, "why": "Lock-free queues in the posting", "priority": "core"}
+            ]
+        }
+    if "interview question researcher" in system:
+        question = {
+            "question": PREP_QUESTION,
+            "kind": "system_design",
+            "source_url": f"{base_url}/reports/1",
+            "source_title": "Onsite report",
+        }
+        return "prep_questions", {"questions": [question]}
+    if "interview focus coach" in system:
+        return "prep_focus", {
+            "focus": [{"concept": "Compensation", "why": "Salary not listed", "action": PREP_FOCUS_ACTION}]
+        }
+    return None
+
+
 def _chat_reply(world: MockWorld, authorization: str | None, payload: dict[str, Any]) -> dict[str, Any]:
     messages = payload.get("messages", [])
     system = next((m["content"] for m in messages if m["role"] == "system"), "")
@@ -190,6 +224,10 @@ def _chat_reply(world: MockWorld, authorization: str | None, payload: dict[str, 
     elif "job-discovery agent" in system:
         world.llm_calls.append(LLMCall("discovery", authorization, payload))
         message = _discovery_reply(messages, world.url)
+    elif prep := _prep_reply(system, world.url):
+        kind, result = prep
+        world.llm_calls.append(LLMCall(kind, authorization, payload))
+        message = {"role": "assistant", "content": json.dumps(result)}
     else:
         world.llm_calls.append(LLMCall("other", authorization, payload))
         message = {"role": "assistant", "content": "{}"}
@@ -302,8 +340,24 @@ def build_app(world: MockWorld) -> Starlette:
             return Response(status_code=404)
         return Response(_make_pdf(lines), media_type="application/pdf")
 
+    def leetcode_route(folder: str, body: str):
+        async def handler(request: Request) -> Response:
+            if request.path_params["folder"] != folder:
+                return Response(status_code=404)
+            return Response(body, media_type="text/csv")
+
+        return handler
+
     return Starlette(
         routes=[
+            Route(
+                "/leetcode/liquidslr/{folder}/5. All.csv",
+                leetcode_route(PREP_COMPANY, LEETCODE_LIQUIDSLR_CSV),
+            ),
+            Route(
+                "/leetcode/snehasishroy/{folder}/all.csv",
+                leetcode_route(PREP_COMPANY_SLUG, LEETCODE_SNEHASISHROY_CSV),
+            ),
             Route("/cv/", resume_page),
             Route("/cv/{name}", resume_pdf),
             Route("/v1/boards/{slug}/jobs", board_route({GREENHOUSE_SLUG}, _greenhouse_body)),
