@@ -14,7 +14,7 @@ from typing import Any
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
 API_KEY = "e2e-key"
@@ -250,6 +250,26 @@ def _lever_body(slug: str) -> list[dict[str, Any]]:
     ]
 
 
+RESUME_PAGE_PDFS = {
+    "systems.pdf": ["Web Systems", "Low-latency C++20 engineer, kernel bypass networking"],
+    "quant.pdf": ["Web Quant", "Quant developer, options pricing and market data"],
+}
+
+
+def _make_pdf(lines: list[str]) -> bytes:
+    from io import BytesIO
+
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    buf = BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=letter)
+    for offset, line in enumerate(lines):
+        pdf.drawString(72, 720 - 18 * offset, line)
+    pdf.save()
+    return buf.getvalue()
+
+
 def build_app(world: MockWorld) -> Starlette:
     def board_route(expected_slugs: set[str], render):
         async def handler(request: Request) -> JSONResponse:
@@ -272,8 +292,20 @@ def build_app(world: MockWorld) -> Starlette:
             return JSONResponse({"error": {"message": "invalid api key"}}, 401)
         return JSONResponse(_chat_reply(world, authorization, await request.json()))
 
+    async def resume_page(request: Request) -> HTMLResponse:
+        embeds = "".join(f'<embed src="{name}" type="application/pdf">' for name in RESUME_PAGE_PDFS)
+        return HTMLResponse(f'<html><body><h1>Resume</h1>{embeds}<a href="systems.pdf">PDF</a></body></html>')
+
+    async def resume_pdf(request: Request) -> Response:
+        lines = RESUME_PAGE_PDFS.get(request.path_params["name"])
+        if lines is None:
+            return Response(status_code=404)
+        return Response(_make_pdf(lines), media_type="application/pdf")
+
     return Starlette(
         routes=[
+            Route("/cv/", resume_page),
+            Route("/cv/{name}", resume_pdf),
             Route("/v1/boards/{slug}/jobs", board_route({GREENHOUSE_SLUG}, _greenhouse_body)),
             Route("/posting-api/job-board/{slug}", board_route({ASHBY_SLUG}, _ashby_body)),
             Route("/v0/postings/{slug}", board_route({LEVER_SLUG}, _lever_body)),

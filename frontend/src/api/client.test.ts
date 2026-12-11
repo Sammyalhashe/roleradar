@@ -75,6 +75,20 @@ describe('request handling', () => {
     expect(form.get('file')).toBeInstanceOf(File)
   })
 
+  it('imports resumes from a URL as JSON and refreshes by id', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response('[]', { status: 201 })))
+    vi.stubGlobal('fetch', fetchMock)
+    await api.importResumeUrl({ url: 'https://cv.example/', label: 'Main', track_tags: ['c++'] })
+    await api.refreshResume(7)
+    const calls = fetchMock.mock.calls as [string, RequestInit][]
+    const [importUrl, importInit] = calls[0]!
+    const [refreshUrl, refreshInit] = calls[1]!
+    expect(importUrl).toBe('/api/resumes/from-url')
+    expect(importInit.method).toBe('POST')
+    expect(JSON.parse(importInit.body as string)).toEqual({ url: 'https://cv.example/', label: 'Main', track_tags: ['c++'] })
+    expect([refreshUrl, refreshInit.method]).toEqual(['/api/resumes/7/refresh', 'POST'])
+  })
+
   it('sends the sync re-rank body for one resume', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 202 }))
     vi.stubGlobal('fetch', fetchMock)

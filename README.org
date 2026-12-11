@@ -118,7 +118,9 @@ to 500, maximum 5000), which is adequate for the expected job counts.
 * Data model
 
 The schema is in =models.py=. SQLite runs in WAL mode with =foreign_keys=ON= and
-=busy_timeout=30000=, set on every connection in =db.py=.
+=busy_timeout=30000=, set on every connection in =db.py=. There is no migration tool: at startup
+=create_all= creates missing tables and then adds any new /nullable/ model columns to existing
+tables with =ALTER TABLE … ADD COLUMN=, so older databases upgrade in place.
 
 #+begin_src text
   resumes 1---* rankings *---1 jobs *---1 companies
@@ -130,7 +132,7 @@ The schema is in =models.py=. SQLite runs in WAL mode with =foreign_keys=ON= and
 
 | Table          | Key columns | Constraints and notes |
 |----------------+-------------+-----------------------|
-| =resumes=      | =id=, =label=, =filename=, =file_type=, =file_path=, =extracted_text=, =content_hash=, =track_tags= (JSON), =standing_context=, =tab_order=, =active= | =content_hash= is SHA-256 of the *extracted text*, not the file bytes. Indexed. It is one input to the ranking profile hash, not the whole of it. Deleting a resume cascades to its =job_status= and =rankings= rows. |
+| =resumes=      | =id=, =label=, =filename=, =file_type=, =file_path=, =extracted_text=, =content_hash=, =source_url=, =track_tags= (JSON), =standing_context=, =tab_order=, =active= | =content_hash= is SHA-256 of the *extracted text*, not the file bytes. =source_url= is set for resumes imported from a link and is the document's own URL (the PDF, not the page it was found on). Indexed. It is one input to the ranking profile hash, not the whole of it. Deleting a resume cascades to its =job_status= and =rankings= rows. |
 | =companies=    | =id=, =name=, =category=, =ats_type=, =slug=, =careers_url=, =enabled=, =verify_status=, =verify_note=, =last_verified_at=, =last_scraped_at= | =UNIQUE (ats_type, slug)= as =uq_company_board=. SQLite treats NULLs as distinct, so any number of =custom= rows with a NULL slug are allowed. |
 | =jobs=         | =id=, =company_id=, =company_name=, =source=, =external_id=, =canonical_url=, =title=, =normalized_title=, =location=, =work_mode=, =salary_text=, =salary_min=, =salary_max=, =tech_keywords= (JSON), =description=, =posted_at=, =content_hash=, =prefilter_passed=, =prefilter_reason=, =prefilter_override=, =first_seen_at=, =last_seen_at= | =canonical_url= is unique. =UNIQUE (company_id, normalized_title, location)= as =uq_job_identity=. =company_id= is =ON DELETE SET NULL=, so deleting a company keeps its jobs. Jobs are global: they are shared by all resumes. |
 | =job_status=   | =resume_id=, =job_id=, =status=, =updated_at= | Primary key =(resume_id, job_id)=. Both foreign keys cascade. A missing row means =unreviewed=. |
@@ -216,6 +218,10 @@ A sync is one =sync_runs= row plus one asyncio task in the API process. =POST /a
 
 ** Phases
 
+0. *Resumes* (=phase=resumes=). Re-fetch every target resume that has a =source_url=. A changed
+   document replaces the stored file and text, which changes the profile hash and so marks that
+   resume's rankings stale. A fetch failure is logged and the stored copy is kept; it never fails
+   the run. Skipped silently when no resume has a URL.
 1. *Scrape* (=phase=scraping=). Select companies that are enabled and not =failed=. Fetch up to 6 at
    a time (=SCRAPE_CONCURRENCY=) with a shared =httpx= client (30 second timeout, follows redirects).
    A failed source increments =scrape_errors= and the run continues.
@@ -611,6 +617,23 @@ Uploads must be =pdf=, =tex=, =md= or =txt= and at most 10 MiB. Files are stored
 =data/resumes/= with a random name and the original extension. Text is extracted with =pypdf= or
 simple converters. Nothing in a resume is executed.
 
+*Imports from a URL* (=POST /api/resumes/from-url=, =resumes/remote.py=) use the same guarded fetch as
+the agent's =fetch_page= (=ai/tools.fetch_bytes=: public addresses only, DNS pinning, redirect
+re-checks, 30 second deadline) with a 10 MiB cap that rejects instead of truncating.
+=ROLERADAR_FETCH_ALLOWED_HOSTS= exempts listed =host:port= pairs, for resumes hosted on a LAN.
+
+- A PDF response (by content type or =%PDF= magic) becomes one resume.
+- An HTML page is scanned for =embed[src]=, =iframe[src]=, =object[data]= and =a[href]= pointing
+  at a PDF. Each distinct PDF (fragments stripped, at most 10) becomes its own resume, labelled
+  =<label> · <file stem>= when there is more than one. A page with no PDF links becomes one text
+  resume. If links exist but none can be read, the import fails rather than falling back to the
+  page text.
+- Documents whose URL already belongs to a resume are skipped; nothing new returns =409=.
+- Errors map to =400= (blocked address), =413= (too large), =422= (no text), =502= (HTTP or
+  connection failure) and =504= (timeout).
+- =POST /api/resumes/{id}/refresh= re-fetches one resume and updates it only when the text hash
+  changed.
+
 * Frontend architecture
 
 The SPA is Svelte 5 (runes), Vite and Tailwind 4, in =frontend/=. In development, Vite serves on port
@@ -626,7 +649,7 @@ and the API serves it.
 | =Dashboard=                              | Composition root. Stale-ranking banner, modals, job drawer. |
 | =TopBar=                                 | Brand, resume tabs, sync control, Watchlist and AI Settings buttons, theme toggle. |
 | =ResumeTabs=                             | One tab per resume. Drag-and-drop and arrow buttons reorder through =POST /api/resumes/reorder=. |
-| =ResumeUpload=, =ResumeEdit=             | Upload, label, tags, standing context, replace file, re-rank, delete. |
+| =ResumeUpload=, =ResumeEdit=             | Upload a file or import a URL, label, tags, standing context, replace file or refresh from URL, re-rank, delete. |
 | =JobFilters=, =JobTable=, =ScoreBadge=   | The per-tab job list: sort, filters, rows with fit badge and verdict. |
 | =JobDrawer=, =RankingDetail=, =CompareView= | Job detail, status buttons, *Re-score*, the candid ranking fields, and a side-by-side of two resumes' rankings for the same job. |
 | =SyncStatus=                             | *Sync & Rank* button, phase and progress, log popover, cancel. |

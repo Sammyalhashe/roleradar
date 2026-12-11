@@ -131,6 +131,15 @@ def _naive(timestamp: str) -> datetime:
     return datetime.fromisoformat(timestamp).replace(tzinfo=None)
 
 
+async def test_connection_failure_is_a_bad_gateway_not_a_server_error(client, web):
+    web.get(f"{PAGE}resume.pdf").mock(side_effect=httpx.ConnectError("handshake failure"))
+
+    resp = await _import(client, f"{PAGE}resume.pdf")
+
+    assert resp.status_code == 502
+    assert "handshake failure" in resp.json()["detail"]
+
+
 class FixedProvider:
     config = ProviderConfig(type="local", model="m")
 

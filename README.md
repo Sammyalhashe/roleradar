@@ -80,8 +80,12 @@ Open <http://localhost:5173>. Interactive API docs are at <http://localhost:8420
 
 1. **Add an AI provider.** Click **AI Settings**, choose a type, fill in the model, click **Test
    Connection**, then **Save**. See [Configuring AI providers](#configuring-ai-providers).
-2. **Upload a resume.** Click **+ Upload Resume**, choose a `.pdf`, `.tex`, `.md` or `.txt` file (10 MiB
-   maximum) and give it a label. Repeat for each track you want ranked separately.
+2. **Add a resume.** Click **+ Upload Resume** and give it a label. Then either choose a `.pdf`,
+   `.tex`, `.md` or `.txt` file (10 MiB maximum), or switch to **URL** and paste a link. A link to a
+   PDF imports that file. A link to a web page imports every PDF the page embeds or links, each as
+   its own resume, or the page's own text if it links none. URL resumes are fetched again on every
+   sync and on **Refresh from URL** in the edit dialog; a change marks their rankings stale. Repeat
+   for each track you want ranked separately.
 3. **Click Sync & Rank.** The sync scrapes sources, applies the title prefilter, runs AI discovery
    and ranks new jobs for every resume.
 
@@ -127,6 +131,7 @@ directory. Every variable is optional.
 | `ROLERADAR_CLAUDE_BIN`            | unset                            | Binary name or path for the `claude` CLI. Unset means look up `claude` on `PATH`. |
 | `ROLERADAR_CODEX_BIN`             | unset                            | Binary name or path for the `codex` CLI. Unset means look up `codex` on `PATH`. |
 | `ROLERADAR_ALLOWED_HOSTS`         | `*`                              | Comma-separated `Host` header values the API accepts. Any other host gets `400`. See [Restrict allowed hosts](#restrict-allowed-hosts). |
+| `ROLERADAR_FETCH_ALLOWED_HOSTS`   | empty                            | Comma-separated `host:port` pairs that resume URLs may fetch even though they resolve to private addresses, e.g. `cv.lan:443`. Everything else must be public. |
 | `ROLERADAR_SYNC_INTERVAL_MINUTES` | `0`                              | Scheduler interval. Non-zero overrides the interval set in AI Settings. `0` defers to AI Settings. |
 | `ROLERADAR_API_BASE_FOR_SCHEDULER`| `http://127.0.0.1:8420`          | Base URL the scheduler process calls. |
 | `ROLERADAR_SEED_WATCHLIST`        | `true`                           | Seed the starting watchlist on the first start only. See the note below. |

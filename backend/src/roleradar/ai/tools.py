@@ -173,18 +173,21 @@ async def fetch_bytes(
         for _ in range(MAX_REDIRECTS + 1):
             pinned_ip = await ensure_public_url(url, allowed)
             request = _pinned_request(client, url, pinned_ip)
-            async with aclosing(await client.send(request, stream=True, follow_redirects=False)) as resp:
-                if resp.is_redirect:
-                    url = urljoin(url, resp.headers.get("location", ""))
-                    continue
-                if resp.status_code >= 400:
-                    raise FetchError(f"HTTP {resp.status_code} fetching {url}")
-                return Fetched(
-                    url=url,
-                    content_type=resp.headers.get("content-type", "").lower(),
-                    encoding=resp.encoding or "utf-8",
-                    body=await _read_capped(resp, max_bytes, truncate),
-                )
+            try:
+                async with aclosing(await client.send(request, stream=True, follow_redirects=False)) as resp:
+                    if resp.is_redirect:
+                        url = urljoin(url, resp.headers.get("location", ""))
+                        continue
+                    if resp.status_code >= 400:
+                        raise FetchError(f"HTTP {resp.status_code} fetching {url}")
+                    return Fetched(
+                        url=url,
+                        content_type=resp.headers.get("content-type", "").lower(),
+                        encoding=resp.encoding or "utf-8",
+                        body=await _read_capped(resp, max_bytes, truncate),
+                    )
+            except httpx.HTTPError as e:
+                raise FetchError(f"{type(e).__name__} fetching {url}: {e}") from e
         raise FetchError("too many redirects")
 
 

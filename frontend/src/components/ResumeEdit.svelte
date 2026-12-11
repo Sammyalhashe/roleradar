@@ -38,6 +38,14 @@
     mutationFn: (file: File) => api.replaceResumeFile(resume.id, file),
     onSuccess: refreshResumes,
   }))
+  const refresh = createMutation(() => ({
+    mutationFn: async () => {
+      const before = resume.content_hash
+      const updated = await api.refreshResume(resume.id)
+      return { changed: updated.content_hash !== before }
+    },
+    onSuccess: refreshResumes,
+  }))
   const remove = createMutation(() => ({
     mutationFn: () => api.deleteResume(resume.id),
     onSuccess: async () => {
@@ -75,6 +83,22 @@
       <textarea id="edit-context" class="input h-40 font-mono text-xs" bind:value={context}></textarea>
     </div>
 
+    {#if resume.source_url}
+      <div class="rounded border border-zinc-200 p-2 dark:border-zinc-800">
+        <p class="label">Imported from URL (re-fetched on every sync)</p>
+        <div class="flex items-center gap-2">
+          <a class="min-w-0 flex-1 truncate text-sky-600 hover:underline dark:text-sky-400" href={resume.source_url} target="_blank" rel="noreferrer" data-testid="resume-source-url">
+            {resume.source_url}
+          </a>
+          <button class="btn whitespace-nowrap" data-testid="resume-refresh" disabled={refresh.isPending} onclick={() => refresh.mutate()}>
+            {refresh.isPending ? 'Refreshing…' : 'Refresh from URL'}
+          </button>
+        </div>
+        {#if refresh.isSuccess}
+          <p class="mt-1 text-xs text-emerald-500" data-testid="resume-refresh-result">{refresh.data.changed ? 'Updated from URL.' : 'Already up to date.'}</p>
+        {/if}
+      </div>
+    {:else}
     <div class="rounded border border-zinc-200 p-2 dark:border-zinc-800">
       <p class="label">Current file: {resume.filename}</p>
       <div class="flex items-center gap-2">
@@ -91,8 +115,9 @@
       </div>
       {#if replaceFile.isSuccess}<p class="mt-1 text-xs text-emerald-500">File replaced.</p>{/if}
     </div>
+    {/if}
 
-    {#each [save.error, replaceFile.error, remove.error] as error, index (index)}
+    {#each [save.error, replaceFile.error, refresh.error, remove.error] as error, index (index)}
       {#if error}<p class="text-red-500" role="alert">{error.message}</p>{/if}
     {/each}
 

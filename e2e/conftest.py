@@ -78,6 +78,7 @@ def launch_app(mock_world: MockWorld, data_dir: Path) -> Iterator[str]:
         "ROLERADAR_LEVER_BASE": mock_world.url,
         "ROLERADAR_HN_ALGOLIA_BASE": mock_world.url,
         "ROLERADAR_BUILTIN_BASE": mock_world.url,
+        "ROLERADAR_FETCH_ALLOWED_HOSTS": mock_world.url.removeprefix("http://"),
         "ROLERADAR_FRONTEND_DIST": str(FRONTEND_DIR / "dist"),
     }
     with log_path.open("w") as log:

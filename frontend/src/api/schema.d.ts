@@ -127,6 +127,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/resumes/from-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Resume Url */
+        post: operations["import_resume_url_api_resumes_from_url_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/resumes/{resume_id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Resume */
+        post: operations["refresh_resume_api_resumes__resume_id__refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/resumes/reorder": {
         parameters: {
             query?: never;
@@ -967,6 +1001,20 @@ export interface components {
              */
             suggested_labels: string[];
         };
+        /** ResumeFromUrl */
+        ResumeFromUrl: {
+            /**
+             * Url
+             * Format: uri
+             */
+            url: string;
+            /** Label */
+            label: string;
+            /** Track Tags */
+            track_tags?: string[];
+            /** Standing Context */
+            standing_context?: string | null;
+        };
         /** ResumeOut */
         ResumeOut: {
             /** Id */
@@ -979,6 +1027,8 @@ export interface components {
             file_type: string;
             /** Content Hash */
             content_hash: string;
+            /** Source Url */
+            source_url?: string | null;
             /** Track Tags */
             track_tags: string[];
             /** Standing Context */
@@ -1406,6 +1456,70 @@ export interface operations {
                 "multipart/form-data": components["schemas"]["Body_replace_resume_file_api_resumes__resume_id__file_put"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_resume_url_api_resumes_from_url_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeFromUrl"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_resume_api_resumes__resume_id__refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

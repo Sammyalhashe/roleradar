@@ -15,6 +15,7 @@ import type {
   ProviderTypeInfo,
   ProviderUpdate,
   ResumeDefaults,
+  ResumeFromUrl,
   ResumeOut,
   ResumeUpdate,
   SyncRequest,
@@ -126,6 +127,9 @@ export const api = {
   resumes: () => request<ResumeOut[]>('GET', '/api/resumes'),
   uploadResume: (fields: ResumeUploadFields) =>
     request<ResumeOut>('POST', '/api/resumes', { form: resumeUploadForm(fields) }),
+  importResumeUrl: (fields: ResumeFromUrl) =>
+    request<ResumeOut[]>('POST', '/api/resumes/from-url', { json: fields }),
+  refreshResume: (id: number) => request<ResumeOut>('POST', `/api/resumes/${id}/refresh`),
   updateResume: (id: number, patch: ResumeUpdate) =>
     request<ResumeOut>('PATCH', `/api/resumes/${id}`, { json: patch }),
   replaceResumeFile: (id: number, file: File) => {

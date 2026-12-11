@@ -205,3 +205,22 @@ def test_sync_surfaces_ai_discovered_role(api_app_url: str, mock_world: MockWorl
     assert discovered[0]["canonical_url"].startswith(mock_world.url)
     assert discovered[0]["ranking"] is not None
     assert {c.authorization for c in mock_world.calls_of("discovery")} == {f"Bearer {API_KEY}"}
+
+
+def test_import_resumes_from_url_creates_one_tab_per_pdf(
+    page: Page, api_app_url: str, mock_world: MockWorld
+) -> None:
+    page.goto(api_app_url)
+    page.get_by_test_id("upload-resume-btn").click()
+    page.get_by_test_id("resume-source-url").click()
+    page.get_by_test_id("resume-url-input").fill(f"{mock_world.url}/cv/")
+    page.get_by_test_id("resume-label-input").fill("Web")
+    page.get_by_test_id("resume-upload-submit").click()
+
+    expect(tab(page, "Web · systems")).to_have_attribute("aria-selected", "true")
+    expect(tab(page, "Web · quant")).to_be_visible()
+
+    page.get_by_role("button", name="Edit resume").click()
+    expect(page.get_by_test_id("resume-source-url")).to_have_text(f"{mock_world.url}/cv/systems.pdf")
+    page.get_by_test_id("resume-refresh").click()
+    expect(page.get_by_test_id("resume-refresh-result")).to_have_text("Already up to date.")

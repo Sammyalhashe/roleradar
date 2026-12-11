@@ -391,6 +391,93 @@
         }
       }
     },
+    "/api/resumes/from-url": {
+      "post": {
+        "tags": [
+          "resumes"
+        ],
+        "summary": "Import Resume Url",
+        "operationId": "import_resume_url_api_resumes_from_url_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeFromUrl"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ResumeOut"
+                  },
+                  "type": "array",
+                  "title": "Response Import Resume Url Api Resumes From Url Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/resumes/{resume_id}/refresh": {
+      "post": {
+        "tags": [
+          "resumes"
+        ],
+        "summary": "Refresh Resume",
+        "operationId": "refresh_resume_api_resumes__resume_id__refresh_post",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/resumes/reorder": {
       "post": {
         "tags": [
@@ -2940,6 +3027,47 @@
         "type": "object",
         "title": "ResumeDefaults"
       },
+      "ResumeFromUrl": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2083,
+            "minLength": 1,
+            "format": "uri",
+            "title": "Url"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "track_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Track Tags"
+          },
+          "standing_context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standing Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "label"
+        ],
+        "title": "ResumeFromUrl"
+      },
       "ResumeOut": {
         "properties": {
           "id": {
@@ -2961,6 +3089,17 @@
           "content_hash": {
             "type": "string",
             "title": "Content Hash"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
           },
           "track_tags": {
             "items": {
