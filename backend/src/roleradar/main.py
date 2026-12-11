@@ -38,12 +38,15 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
     if (dist / "index.html").exists():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
+        index = dist / "index.html"
+
         @app.get("/{path:path}", include_in_schema=False)
         async def spa(path: str) -> FileResponse:
             candidate = dist / path
-            if path and candidate.is_file() and dist in candidate.resolve().parents:
+            if path and candidate != index and candidate.is_file() and dist in candidate.resolve().parents:
                 return FileResponse(candidate)
-            return FileResponse(dist / "index.html")
+            # Nix store mtimes are all 1970, so caching or ETag revalidation would pin a stale build.
+            return FileResponse(index, headers={"Cache-Control": "no-store"})
 
     return app
 
