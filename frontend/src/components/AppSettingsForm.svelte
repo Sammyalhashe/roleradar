@@ -57,6 +57,10 @@
         <label class="label" for="set-max-rank">Max jobs ranked per sync</label>
         <input id="set-max-rank" class="input" type="number" min="0" bind:value={draft.max_rank_per_sync} />
       </div>
+      <div>
+        <label class="label" for="set-notify">Notify at fit ≥ (empty = off)</label>
+        <input id="set-notify" class="input" type="number" min="0" max="100" bind:value={draft.notify_min_fit} />
+      </div>
       <div class="flex flex-col justify-end gap-1">
         <label class="flex items-center gap-2"><input type="checkbox" bind:checked={draft.prefilter_enabled} /> Title prefilter</label>
         <label class="flex items-center gap-2"><input type="checkbox" bind:checked={draft.prefilter_require_engineering} /> Require engineering role</label>

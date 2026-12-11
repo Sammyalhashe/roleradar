@@ -6,6 +6,7 @@
   import { ui } from '../lib/ui.svelte'
   import AppSettingsForm from './AppSettingsForm.svelte'
   import Modal from './Modal.svelte'
+  import NotificationSettings from './NotificationSettings.svelte'
 
   interface ProviderForm {
     id: number | null
@@ -338,6 +339,9 @@
       <p class="font-mono text-zinc-500">loading…</p>
     {/if}
   </div>
+
+  <hr class="my-5 border-zinc-200 dark:border-zinc-800" />
+  <NotificationSettings />
 
   <hr class="my-5 border-zinc-200 dark:border-zinc-800" />
   <AppSettingsForm />

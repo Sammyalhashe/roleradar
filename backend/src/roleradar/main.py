@@ -9,12 +9,14 @@ from fastapi.staticfiles import StaticFiles
 
 from roleradar import db, secrets_store
 from roleradar.api import companies, jobs, prep, providers, resumes, sync, system
+from roleradar.api import push as push_api
 from roleradar.config import get_settings
 from roleradar.prep import runner as prep_runner
 from roleradar.sync import orchestrator
 from roleradar.tls import use_system_trust_store
 
 FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+REVALIDATED_FILES = {"sw.js", "manifest.webmanifest"}
 
 
 @asynccontextmanager
@@ -33,7 +35,7 @@ async def lifespan(_app: FastAPI):
 def create_app(frontend_dist: Path | None = None) -> FastAPI:
     app = FastAPI(title="RoleRadar", version="0.1.0", lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=get_settings().allowed_host_list)
-    for module in (system, resumes, jobs, prep, companies, providers, sync):
+    for module in (system, resumes, jobs, prep, companies, providers, sync, push_api):
         app.include_router(module.router)
 
     dist = frontend_dist or Path(__import__("os").environ.get("ROLERADAR_FRONTEND_DIST", FRONTEND_DIST))
@@ -46,7 +48,8 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
         async def spa(path: str) -> FileResponse:
             candidate = dist / path
             if path and candidate != index and candidate.is_file() and dist in candidate.resolve().parents:
-                return FileResponse(candidate)
+                headers = {"Cache-Control": "no-cache"} if path in REVALIDATED_FILES else None
+                return FileResponse(candidate, headers=headers)
             # Nix store mtimes are all 1970, so caching or ETag revalidation would pin a stale build.
             return FileResponse(index, headers={"Cache-Control": "no-store"})
 

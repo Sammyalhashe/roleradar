@@ -269,3 +269,20 @@ def test_interview_prep_pack_shows_every_section(page: Page, api_app_url: str, m
     expect(page.get_by_test_id("prep-leetcode")).to_contain_text("Two Sum")
     expect(page.get_by_test_id("prep-focus")).to_contain_text(PREP_FOCUS_ACTION)
     expect(page.get_by_test_id("prep-note")).to_have_count(0)
+
+
+def test_app_is_installable_and_offers_notifications(page: Page, api_app_url: str) -> None:
+    page.goto(api_app_url)
+    manifest_link = page.locator('link[rel="manifest"]')
+    assert manifest_link.get_attribute("crossorigin") == "use-credentials"
+    manifest = httpx.get(f"{api_app_url}{manifest_link.get_attribute('href')}")
+    assert manifest.status_code == 200
+    assert manifest.json()["name"] == "RoleRadar"
+
+    worker_script = page.evaluate("navigator.serviceWorker.ready.then((r) => r.active.scriptURL)")
+    assert worker_script == f"{api_app_url}/sw.js"
+    assert httpx.get(f"{api_app_url}/sw.js").headers["cache-control"] == "no-cache"
+
+    page.get_by_test_id("open-provider-settings").click()
+    expect(page.get_by_test_id("notification-settings")).to_be_visible()
+    expect(page.get_by_test_id("notification-status")).to_be_visible()

@@ -32,7 +32,7 @@ def _frontend_is_stale() -> bool:
     index = FRONTEND_DIR / "dist" / "index.html"
     if not index.exists():
         return True
-    sources = [p for p in (FRONTEND_DIR / "src").rglob("*") if p.is_file()]
+    sources = [p for folder in ("src", "public") for p in (FRONTEND_DIR / folder).rglob("*") if p.is_file()]
     sources += [FRONTEND_DIR / "index.html", FRONTEND_DIR / "package.json"]
     return any(p.stat().st_mtime > index.stat().st_mtime for p in sources if p.exists())
 

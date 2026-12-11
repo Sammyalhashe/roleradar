@@ -15,6 +15,9 @@ import type {
   ProviderOut,
   ProviderTypeInfo,
   ProviderUpdate,
+  PushKeyOut,
+  PushSubscriptionIn,
+  PushTestOut,
   ResumeDefaults,
   ResumeFromUrl,
   ResumeOut,
@@ -87,7 +90,8 @@ interface RequestOptions {
 }
 
 async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
-  const init: RequestInit = { method }
+  // The API never redirects, so a redirect means Cloudflare Access is sending an expired session to login.
+  const init: RequestInit = { method, redirect: 'manual' }
   if (options.form) {
     init.body = options.form
   } else if (options.json !== undefined) {
@@ -95,6 +99,10 @@ async function request<T>(method: string, path: string, options: RequestOptions 
     init.body = JSON.stringify(options.json)
   }
   const response = await fetch(path, init)
+  if (response.type === 'opaqueredirect') {
+    window.location.reload()
+    throw new ApiError(401, 'Session expired')
+  }
   if (!response.ok) throw new ApiError(response.status, await errorMessage(response))
   if (response.status === 204) return undefined as T
   return (await response.json()) as T
@@ -179,6 +187,13 @@ export const api = {
     request<ConnectionTestResult>('POST', `/api/providers/${id}/test`),
   testUnsavedProvider: (provider: ProviderCreate) =>
     request<ConnectionTestResult>('POST', '/api/providers/test', { json: provider }),
+
+  pushKey: () => request<PushKeyOut>('GET', '/api/push/key'),
+  subscribePush: (subscription: PushSubscriptionIn) =>
+    request<void>('POST', '/api/push/subscriptions', { json: subscription }),
+  unsubscribePush: (endpoint: string) =>
+    request<void>('DELETE', '/api/push/subscriptions', { json: { endpoint } }),
+  testPush: () => request<PushTestOut>('POST', '/api/push/test'),
 
   startSync: (body: SyncRequest) => request<SyncRun>('POST', '/api/sync', { json: body }),
   latestSync: () => request<SyncRun | null>('GET', '/api/sync/latest'),

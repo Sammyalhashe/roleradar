@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import httpx
 from sqlalchemy import select, update
 
-from roleradar import db, ingest, ranking
+from roleradar import db, ingest, push, ranking
 from roleradar.ai import discovery
 from roleradar.ai.providers import LLMProvider, build_provider
 from roleradar.api.deps import active_provider_row, load_app_settings, provider_config
@@ -138,6 +138,7 @@ async def _verify_all() -> None:
 
 async def _run(run_id: int, request: SyncRequest) -> None:
     progress = _Progress(run_id)
+    run_started_at = datetime.now(UTC)
     try:
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
             await _refresh_url_resumes(progress, client, request.resume_ids)
@@ -163,6 +164,7 @@ async def _run(run_id: int, request: SyncRequest) -> None:
                         progress, provider, provider_row.type, provider_row.model, resumes, app_settings
                     )
 
+        await _notify_new_matches(app_settings, run_started_at)
         await progress.update(
             "Sync complete", status="succeeded", phase="done", finished_at=datetime.now(UTC)
         )
@@ -174,6 +176,17 @@ async def _run(run_id: int, request: SyncRequest) -> None:
         await progress.update(
             f"Failed: {e}", status="failed", phase="done", error=str(e), finished_at=datetime.now(UTC)
         )
+
+
+async def _notify_new_matches(app_settings: AppSettingsOut, run_started_at: datetime) -> None:
+    if app_settings.notify_min_fit is None:
+        return
+    try:
+        async with db.sessionmaker()() as session:
+            if await push.has_subscriptions(session):
+                await push.notify_new_matches(session, run_started_at, app_settings.notify_min_fit)
+    except Exception:
+        log.exception("push notification failed")
 
 
 async def _refresh_url_resumes(progress: _Progress, client, resume_ids: list[int] | None) -> None:

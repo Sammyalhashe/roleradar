@@ -24,6 +24,8 @@ class Settings(BaseSettings):
         "and core strengths here; the ranker uses it to judge fit and pay."
     )
     default_comp_baseline: int = 200_000
+    # Apple rejects localhost subjects; py_vapid accepts mailto: or an https URL with no path.
+    vapid_subject: str = "https://github.com"
 
     greenhouse_base: str = "https://boards-api.greenhouse.io"
     ashby_base: str = "https://api.ashbyhq.com"

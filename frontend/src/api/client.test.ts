@@ -40,6 +40,25 @@ describe('buildJobsQuery', () => {
   })
 })
 
+describe('expired Access session', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('does not follow redirects, so a login bounce is detectable', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await api.status()
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ redirect: 'manual' })
+  })
+
+  it('reloads the page and rejects with a 401 when the request was redirected to a login', async () => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ type: 'opaqueredirect', ok: false, status: 0 }))
+    await expect(api.status()).rejects.toMatchObject({ name: 'ApiError', status: 401, message: 'Session expired' })
+    expect(reload).toHaveBeenCalledOnce()
+  })
+})
+
 describe('request handling', () => {
   afterEach(() => vi.unstubAllGlobals())
 
@@ -106,6 +125,25 @@ describe('request handling', () => {
       ['POST', '/api/resumes/2/jobs/9/prep?force=true'],
       ['POST', '/api/resumes/2/jobs/9/prep/focus'],
     ])
+  })
+
+  it('reads the push key, subscribes, unsubscribes and sends a test push', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', { status: 200 })))
+    vi.stubGlobal('fetch', fetchMock)
+    const subscription = { endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } }
+    await api.pushKey()
+    await api.subscribePush(subscription)
+    await api.unsubscribePush('https://push.example/1')
+    await api.testPush()
+    const calls = fetchMock.mock.calls as [string, RequestInit][]
+    expect(calls.map(([url, init]) => [init.method, url])).toEqual([
+      ['GET', '/api/push/key'],
+      ['POST', '/api/push/subscriptions'],
+      ['DELETE', '/api/push/subscriptions'],
+      ['POST', '/api/push/test'],
+    ])
+    expect(JSON.parse(calls[1]![1].body as string)).toEqual(subscription)
+    expect(JSON.parse(calls[2]![1].body as string)).toEqual({ endpoint: 'https://push.example/1' })
   })
 
   it('sends the sync re-rank body for one resume', async () => {

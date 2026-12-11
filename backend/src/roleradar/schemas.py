@@ -322,6 +322,29 @@ class AppSettingsOut(BaseModel):
     prefilter_require_engineering: bool = True
     discovery_enabled: bool = True
     max_rank_per_sync: int = 200
+    notify_min_fit: int | None = Field(default=80, ge=0, le=100)
+
+
+class PushKeyOut(BaseModel):
+    public_key: str
+
+
+class PushKeys(BaseModel):
+    p256dh: str
+    auth: str
+
+
+class PushSubscriptionIn(BaseModel):
+    endpoint: str
+    keys: PushKeys
+
+
+class PushUnsubscribe(BaseModel):
+    endpoint: str
+
+
+class PushTestOut(BaseModel):
+    sent: int
 
 
 class SyncRequest(BaseModel):

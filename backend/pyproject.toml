@@ -18,6 +18,7 @@ dependencies = [
   "playwright==1.64.0",
   "truststore>=0.10.5",
   "opentelemetry-api<1.46",
+  "pywebpush>=2.0",
 ]
 
 [dependency-groups]

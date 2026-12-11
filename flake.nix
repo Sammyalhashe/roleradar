@@ -50,6 +50,7 @@
               truststore
               playwright
               opentelemetry-api
+              pywebpush
             ] ++ pythonPackages.uvicorn.optional-dependencies.standard
               ++ pythonPackages.sqlalchemy.optional-dependencies.asyncio;
             pythonRelaxDeps = true;

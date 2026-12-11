@@ -37,6 +37,7 @@ For the design, data model and internals, see [README.org](README.org).
 - [Configuration](#configuration)
 - [Configuring AI providers](#configuring-ai-providers)
 - [Interview prep](#interview-prep)
+- [Phone app (PWA) and notifications](#phone-app-pwa-and-notifications)
 - [Adding target companies](#adding-target-companies)
 - [Deployment](#deployment)
 - [Backups](#backups)
@@ -136,6 +137,7 @@ directory. Every variable is optional.
 | `ROLERADAR_CODEX_BIN`             | unset                            | Binary name or path for the `codex` CLI. Unset means look up `codex` on `PATH`. |
 | `ROLERADAR_ALLOWED_HOSTS`         | `*`                              | Comma-separated `Host` header values the API accepts. Any other host gets `400`. See [Restrict allowed hosts](#restrict-allowed-hosts). |
 | `ROLERADAR_FETCH_ALLOWED_HOSTS`   | empty                            | Comma-separated `host:port` pairs that resume URLs may fetch even though they resolve to private addresses, e.g. `cv.lan:443`. Everything else must be public. |
+| `ROLERADAR_VAPID_SUBJECT`         | `https://github.com`             | Contact the push services see with each notification: a `mailto:` address or an `https://` URL with no path. Set `mailto:you@example.com` for a real contact. |
 | `ROLERADAR_SYNC_INTERVAL_MINUTES` | `0`                              | Scheduler interval. Non-zero overrides the interval set in AI Settings. `0` defers to AI Settings. |
 | `ROLERADAR_API_BASE_FOR_SCHEDULER`| `http://127.0.0.1:8420`          | Base URL the scheduler process calls. |
 | `ROLERADAR_SEED_WATCHLIST`        | `true`                           | Seed the starting watchlist on the first start only. See the note below. |
@@ -379,6 +381,33 @@ LeetCode lists are looked up by company name, with corporate suffixes and parent
 and a few aliases (for example Hudson River Trading is `hrt`). A company in neither dataset gets a
 note. The datasets have no license, so RoleRadar stores only titles, links, difficulty, frequency
 and topics, and links to LeetCode for the problems.
+
+## Phone app (PWA) and notifications
+
+RoleRadar is an installable web app. It needs HTTPS (or `localhost`), so use your tunnel or reverse
+proxy address rather than a plain `http://` LAN address.
+
+- **iOS (16.4 or later):** open the site in Safari, tap Share, then **Add to Home Screen**. Open
+  RoleRadar from the new icon. Notifications only work from the installed app, and the card says so
+  until you do.
+- **Android:** open the site in Chrome and choose **Install app**.
+
+Then open **AI Settings**, and under **Notifications** tap **Enable on this device** and allow the
+prompt. **Send test** confirms it works. Each device enables notifications on its own.
+
+After every sync, one summary notification lists the newly ranked jobs with a fit score at or above
+**Notify at fit** (default 80, empty turns it off). Each job notifies once, and only rankings made by
+that sync count, so turning notifications on does not announce your backlog. Tapping the notification
+opens the app.
+
+The first push generates a VAPID keypair and stores it in the database. The private half is
+encrypted when `ROLERADAR_SECRET_KEY` is set. Set `ROLERADAR_VAPID_SUBJECT` to a `mailto:` address if
+you want push services to be able to reach you.
+
+If the site sits behind Cloudflare Access, the manifest link uses `crossorigin="use-credentials"` so
+the manifest request carries the Access cookie; without it Access redirects the request and the app
+cannot be installed. When the Access session expires, the app reloads itself so you land on the login
+page instead of seeing failed requests. The service worker has no fetch handler and caches nothing.
 
 ## Adding target companies
 

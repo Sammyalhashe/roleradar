@@ -14,6 +14,8 @@ async def spa_client(tmp_path, monkeypatch):
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text('<script type="module" src="/assets/index-abc123.js"></script>')
     (dist / "assets" / "index-abc123.js").write_text("console.log('app')")
+    (dist / "sw.js").write_text("self.addEventListener('push', () => {})")
+    (dist / "manifest.webmanifest").write_text('{"name": "RoleRadar"}')
     from roleradar.main import create_app
 
     app = create_app(frontend_dist=dist)
@@ -37,3 +39,15 @@ async def test_hashed_assets_stay_cacheable(spa_client):
     resp = await spa_client.get("/assets/index-abc123.js")
     assert resp.status_code == 200
     assert "no-store" not in resp.headers.get("cache-control", "")
+
+
+@pytest.mark.parametrize(
+    ("path", "content_type"),
+    [("/sw.js", "text/javascript"), ("/manifest.webmanifest", "application/manifest+json")],
+)
+async def test_pwa_files_always_revalidate_so_updates_reach_installed_apps(spa_client, path, content_type):
+    # Same 1970 mtime problem as index.html; no-cache (not no-store) still allows conditional requests.
+    resp = await spa_client.get(path)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith(content_type)
+    assert resp.headers["cache-control"] == "no-cache"

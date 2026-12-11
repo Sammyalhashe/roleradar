@@ -91,6 +91,7 @@ other than HTTP, so it can restart independently.
 | =ranking/=                      | Ranking prompt, cache and output coercion |
 | =resumes/=                      | Text extraction for pdf, tex, md, txt |
 | =secrets_store.py=, =tls.py=    | Key encryption and OS trust store |
+| =push.py=                       | Web Push: VAPID keypair, send, new-match summary |
 | =scheduler.py=                  | Periodic sync trigger |
 | =frontend/=                     | Svelte 5 SPA |
 | =deploy/=                       | Dockerfile, Compose, NixOS module, systemd unit, Caddyfile |
@@ -110,6 +111,7 @@ HTML.
 | jobs      | =GET /api/resumes/{id}/jobs=, =GET /api/resumes/{id}/jobs/{job_id}=, =PUT /api/resumes/{id}/jobs/{job_id}/status=, =POST /api/resumes/{id}/jobs/{job_id}/rescore=, =GET /api/jobs/{job_id}/compare= (query parameters =a= and =b= are resume IDs), =PUT /api/jobs/{job_id}/prefilter-override= |
 | companies | =GET POST /api/companies=, =PATCH DELETE /api/companies/{id}=, =POST /api/companies/verify= |
 | providers | =GET /api/providers/types=, =GET POST /api/providers=, =PATCH DELETE /api/providers/{id}=, =POST /api/providers/{id}/activate=, =POST /api/providers/{id}/test=, =POST /api/providers/test= |
+| push      | =GET /api/push/key=, =POST DELETE /api/push/subscriptions= (=DELETE= takes an =endpoint= body), =POST /api/push/test= |
 | sync      | =POST /api/sync= (202), =GET /api/sync/latest=, =GET /api/sync/{run_id}=, =POST /api/sync/{run_id}/cancel= |
 
 All job listing is resume-scoped. There is no resume-independent job list endpoint, which makes
@@ -137,11 +139,12 @@ tables with =ALTER TABLE … ADD COLUMN=, so older databases upgrade in place.
 |----------------+-------------+-----------------------|
 | =resumes=      | =id=, =label=, =filename=, =file_type=, =file_path=, =extracted_text=, =content_hash=, =source_url=, =track_tags= (JSON), =standing_context=, =tab_order=, =active= | =content_hash= is SHA-256 of the *extracted text*, not the file bytes. =source_url= is set for resumes imported from a link and is the document's own URL (the PDF, not the page it was found on). Indexed. It is one input to the ranking profile hash, not the whole of it. Deleting a resume cascades to its =job_status= and =rankings= rows. |
 | =companies=    | =id=, =name=, =category=, =ats_type=, =slug=, =careers_url=, =enabled=, =verify_status=, =verify_note=, =last_verified_at=, =last_scraped_at= | =UNIQUE (ats_type, slug)= as =uq_company_board=. SQLite treats NULLs as distinct, so any number of =custom= rows with a NULL slug are allowed. |
-| =jobs=         | =id=, =company_id=, =company_name=, =source=, =external_id=, =canonical_url=, =title=, =normalized_title=, =location=, =work_mode=, =salary_text=, =salary_min=, =salary_max=, =tech_keywords= (JSON), =description=, =posted_at=, =content_hash=, =prefilter_passed=, =prefilter_reason=, =prefilter_override=, =first_seen_at=, =last_seen_at= | =canonical_url= is unique. =UNIQUE (company_id, normalized_title, location)= as =uq_job_identity=. =company_id= is =ON DELETE SET NULL=, so deleting a company keeps its jobs. Jobs are global: they are shared by all resumes. |
+| =jobs=         | =id=, =company_id=, =company_name=, =source=, =external_id=, =canonical_url=, =title=, =normalized_title=, =location=, =work_mode=, =salary_text=, =salary_min=, =salary_max=, =tech_keywords= (JSON), =description=, =posted_at=, =content_hash=, =prefilter_passed=, =prefilter_reason=, =prefilter_override=, =first_seen_at=, =last_seen_at=, =notified_at= | =canonical_url= is unique. =UNIQUE (company_id, normalized_title, location)= as =uq_job_identity=. =company_id= is =ON DELETE SET NULL=, so deleting a company keeps its jobs. Jobs are global: they are shared by all resumes. =notified_at= is set once a job has been in a push notification. |
 | =job_status=   | =resume_id=, =job_id=, =status=, =updated_at= | Primary key =(resume_id, job_id)=. Both foreign keys cascade. A missing row means =unreviewed=. |
 | =rankings=     | =id=, =resume_id=, =job_id=, =resume_hash=, =job_hash=, =provider=, =model=, =fit_score=, =verdict=, =comp_reality_check=, =comp_viability=, =why_it_fits_this_resume=, =buzzword_decode= (JSON), =missing_or_watchouts= (JSON), =raw= (JSON), =created_at= | =UNIQUE (resume_id, job_id, resume_hash, job_hash, provider, model)= as =uq_ranking_cache=. =resume_hash= holds the profile hash described below, not =resumes.content_hash=. Index on =(resume_id, job_id)=. Foreign keys cascade. |
 | =providers=    | =id=, =type=, =name=, =base_url=, =api_key_enc=, =model=, =web_search=, =timeout_s=, =concurrency=, =extra= (JSON), =is_active=, =last_test_ok=, =last_test_message= | At most one active provider. The code enforces it by clearing =is_active= on all rows before it sets one. There is no database constraint. =api_key_enc= is prefixed =fernet:= or =plain:=. |
-| =app_settings= | =key=, =value= (JSON) | Key =app= holds the SearXNG URL, comp baseline, sync interval, prefilter settings, discovery toggle and ranking cap. Key =watchlist_seeded= records that first-boot seeding has run. |
+| =app_settings= | =key=, =value= (JSON) | Key =app= holds the SearXNG URL, comp baseline, sync interval, prefilter settings, discovery toggle and ranking cap. Key =watchlist_seeded= records that first-boot seeding has run. Key =vapid= holds the Web Push keypair (private half encrypted like provider keys). =app= also holds =notify_min_fit= (default 80, null turns push off). |
+| =push_subscriptions= | =id=, =endpoint=, =p256dh=, =auth=, =created_at= | =endpoint= is unique, so subscribing again from the same browser updates its keys. A 404 or 410 from the push service deletes the row. |
 | =interview_preps= | =id=, =job_id=, =job_hash=, =provider=, =model=, =status=, =error=, =leetcode= (JSON), =concepts= (JSON), =questions= (JSON), =notes= (JSON), =created_at=, =updated_at= | One per job: =job_id= is unique and cascades. =status= is =pending=, =ready= or =failed=. =job_hash= is the job's =content_hash= when built; a mismatch marks the pack stale. |
 | =interview_prep_focus= | =id=, =prep_id=, =resume_id=, =resume_hash=, =items= (JSON), =created_at= | =UNIQUE (prep_id, resume_id)= as =uq_prep_focus=. Both foreign keys cascade, and regenerating the pack deletes its focus rows. =resume_hash= is the ranking profile hash it was built from. |
 | =sync_runs=    | =id=, =status=, =phase=, =options= (JSON), =progress_done=, =progress_total=, =stats= (JSON), =log= (JSON list), =error=, =started_at=, =finished_at= | =status= is =running=, =succeeded=, =failed= or =cancelled=. |
@@ -236,6 +239,10 @@ A sync is one =sync_runs= row plus one asyncio task in the API process. =POST /a
    with a log line when there is no active provider or discovery is off.
 4. *Rank* (=phase=ranking=). For each resume, rank the jobs that need it. Skipped with a log line when
    there is no active provider.
+5. *Notify*. After ranking, =push.notify_new_matches= sends one summary push for jobs with
+   =notified_at= unset, not dismissed, and a ranking made during this run with
+   =fit_score >= notify_min_fit=, then sets =notified_at=. Skipped when =notify_min_fit= is null or
+   there are no subscriptions. A push failure is logged and never fails the run.
 
 Selecting jobs to rank (=_jobs_needing_rank=): the job passed the prefilter or has the override, has
 no ranking for this resume with the current profile hash, the job's current =content_hash=, and the
