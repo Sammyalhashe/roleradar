@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_FILTERS,
+  countActiveFilters,
   loadActiveTab,
   loadTabFilters,
   saveActiveTab,
@@ -66,5 +67,26 @@ describe('view state persistence', () => {
   it('toggles values in and out of a list', () => {
     expect(toggleValue(['a'], 'b')).toEqual(['a', 'b'])
     expect(toggleValue(['a', 'b'], 'a')).toEqual(['b'])
+  })
+})
+
+describe('active filter count', () => {
+  it('is zero for defaults, ignoring search text and sort', () => {
+    expect(countActiveFilters(DEFAULT_FILTERS)).toBe(0)
+    expect(countActiveFilters({ ...DEFAULT_FILTERS, text: 'rust', sort: 'comp' })).toBe(0)
+  })
+
+  it('counts each non-default group once regardless of how many values it holds', () => {
+    expect(
+      countActiveFilters({
+        ...DEFAULT_FILTERS,
+        status: ['saved', 'applied'],
+        workModes: ['remote', 'hybrid'],
+        categories: ['infra'],
+        minScore: 0,
+        includeExcluded: true,
+        locationScope: 'remote',
+      }),
+    ).toBe(6)
   })
 })

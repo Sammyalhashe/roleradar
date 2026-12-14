@@ -15,7 +15,7 @@
 {#if comparison.isError}
   <p class="text-red-500" role="alert">Compare failed: {comparison.error.message}</p>
 {:else if comparison.data}
-  <div class="grid grid-cols-2 gap-4 border-t border-zinc-200 pt-3 dark:border-zinc-800" data-testid="compare-view">
+  <div class="grid grid-cols-1 gap-4 md:grid-cols-2 border-t border-zinc-200 pt-3 dark:border-zinc-800" data-testid="compare-view">
     {#each [comparison.data.a, comparison.data.b] as side (side.resume_id)}
       <div class="min-w-0">
         <h3 class="mb-2 font-mono text-sm font-bold text-sky-500">{side.label}</h3>

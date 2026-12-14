@@ -35,13 +35,13 @@
   <h3 class="mb-2 font-mono text-sm font-semibold">App settings</h3>
   {#if draft}
     <form
-      class="grid grid-cols-2 gap-3"
+      class="grid grid-cols-2 gap-3 max-md:grid-cols-1"
       onsubmit={(event) => {
         event.preventDefault()
         if (draft) save.mutate(draft)
       }}
     >
-      <div class="col-span-2">
+      <div class="col-span-2 max-md:col-span-1">
         <label class="label" for="set-searxng">SearXNG URL</label>
         <input id="set-searxng" class="input font-mono" placeholder="http://localhost:8080" bind:value={draft.searxng_url} />
       </div>
@@ -66,11 +66,11 @@
         <label class="flex items-center gap-2"><input type="checkbox" bind:checked={draft.prefilter_require_engineering} /> Require engineering role</label>
         <label class="flex items-center gap-2"><input type="checkbox" bind:checked={draft.discovery_enabled} /> AI company discovery</label>
       </div>
-      <div class="col-span-2">
+      <div class="col-span-2 max-md:col-span-1">
         <label class="label" for="set-patterns">Exclude title patterns (one per line)</label>
         <textarea id="set-patterns" class="input h-24 font-mono text-xs" bind:value={patternsText}></textarea>
       </div>
-      <div class="col-span-2 flex items-center justify-end gap-2">
+      <div class="col-span-2 flex items-center justify-end gap-2 max-md:col-span-1">
         {#if save.isSuccess}<span class="text-xs text-emerald-500">Saved.</span>{/if}
         {#if save.error}<span class="text-red-500" role="alert">{save.error.message}</span>{/if}
         <button type="submit" class="btn-primary" disabled={save.isPending}>Save settings</button>

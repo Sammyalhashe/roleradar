@@ -201,7 +201,7 @@
           if (form && canSubmit) save.mutate(form)
         }}
       >
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-2 gap-3 max-md:grid-cols-1">
           <div>
             <label class="label" for="prov-type">Type</label>
             <select
@@ -251,7 +251,7 @@
           <input id="prov-model" class="input font-mono" data-testid="provider-model" bind:value={form.model} />
         </div>
 
-        <div class="grid grid-cols-3 gap-3">
+        <div class="grid grid-cols-3 gap-3 max-md:grid-cols-1">
           <label class="flex items-center gap-2 self-end pb-1">
             <input type="checkbox" data-testid="provider-web-search" bind:checked={form.web_search} />
             Web search

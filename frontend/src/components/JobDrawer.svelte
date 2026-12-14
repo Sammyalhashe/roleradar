@@ -1,9 +1,9 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query'
   import { api } from '../api/client'
-  import { JOB_STATUSES, type JobStatus, type ResumeOut } from '../api/types'
+  import { JOB_STATUSES, type ResumeOut } from '../api/types'
   import { WORK_MODE_LABELS, formatDate } from '../lib/format'
-  import { queryKeys } from '../lib/queries'
+  import { queryKeys, useSetJobStatus } from '../lib/queries'
   import CompareView from './CompareView.svelte'
   import InterviewPrep from './InterviewPrep.svelte'
   import RankingDetail from './RankingDetail.svelte'
@@ -28,13 +28,7 @@
     void client.invalidateQueries({ queryKey: queryKeys.resumes })
   }
 
-  const setStatus = createMutation(() => ({
-    mutationFn: (status: JobStatus) => api.setJobStatus(resumeId, jobId, status),
-    onSuccess: (detail) => {
-      client.setQueryData(queryKeys.job(resumeId, jobId), detail)
-      refreshAfterChange()
-    },
-  }))
+  const setStatus = useSetJobStatus()
   const rescore = createMutation(() => ({
     mutationFn: () => api.rescoreJob(resumeId, jobId),
     onSuccess: (detail) => {
@@ -60,13 +54,13 @@
 <aside
   data-testid="job-drawer"
   aria-label="Job details"
-  class="fixed inset-y-0 right-0 z-30 flex w-full flex-col border-l border-zinc-300 bg-white shadow-2xl dark:border-zinc-700 dark:bg-zinc-900 {compareWith !== null
+  class="pt-safe pb-safe fixed inset-y-0 right-0 z-30 flex w-full flex-col border-l border-zinc-300 bg-white shadow-2xl dark:border-zinc-700 dark:bg-zinc-900 {compareWith !== null
     ? 'max-w-5xl'
     : 'max-w-2xl'}"
 >
   <header class="flex items-start justify-between gap-2 border-b border-zinc-200 px-4 py-2 dark:border-zinc-800">
     <div class="min-w-0">
-      <h2 class="truncate text-base font-semibold">{detail?.title ?? 'Loading…'}</h2>
+      <h2 class="text-base font-semibold md:truncate">{detail?.title ?? 'Loading…'}</h2>
       {#if detail}
         <p class="font-mono text-xs text-zinc-500">
           {detail.company_name} · {detail.location} · {WORK_MODE_LABELS[detail.work_mode]} · {detail.salary_text ?? 'no salary'} ·
@@ -101,7 +95,7 @@
             data-testid="job-status-{status}"
             aria-pressed={(detail.status ?? 'unreviewed') === status}
             disabled={setStatus.isPending}
-            onclick={() => setStatus.mutate(status)}>{status}</button
+            onclick={() => setStatus.mutate({ resumeId, jobId, status })}>{status}</button
           >
         {/each}
         <button class="btn ml-auto font-mono" data-testid="job-rescore-btn" disabled={rescore.isPending} onclick={() => rescore.mutate()}>

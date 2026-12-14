@@ -25,6 +25,14 @@
   }
 }
 
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
 @layer components {
   .input {
     @apply w-full rounded border border-zinc-300 bg-white px-2 py-1 text-sm outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900;
@@ -41,7 +49,23 @@
   .label {
     @apply mb-0.5 block font-mono text-[11px] uppercase tracking-wide text-zinc-500 dark:text-zinc-400;
   }
+  @media (max-width: 767px) {
+    .btn,
+    .btn-primary,
+    .btn-danger {
+      @apply min-h-10;
+    }
+  }
   .chip {
     @apply inline-block rounded bg-zinc-200 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300;
+  }
+}
+
+@media (max-width: 767px) {
+  /* iOS zooms the page on focus for inputs below 16px; unlayered so it beats text-xs utilities */
+  .input,
+  select,
+  textarea {
+    font-size: 16px;
   }
 }

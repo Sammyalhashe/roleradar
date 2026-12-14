@@ -115,21 +115,23 @@
     {#if pack.leetcode.length > 0}
       <div data-testid="prep-leetcode">
         <h4 class="label">LeetCode (company-tagged)</h4>
-        <table class="w-full text-left font-mono text-xs">
-          <thead class="text-zinc-500">
-            <tr><th class="py-0.5">Problem</th><th>Level</th><th class="text-right">Freq</th><th class="pl-2">Topics</th></tr>
-          </thead>
-          <tbody>
-            {#each pack.leetcode as problem (problem.url)}
-              <tr class="border-t border-zinc-200 dark:border-zinc-800">
-                <td class="py-0.5"><a class="text-sky-600 hover:underline dark:text-sky-400" href={problem.url} target="_blank" rel="noreferrer">{problem.title}</a></td>
-                <td class={DIFFICULTY_CLASS[problem.difficulty] ?? ''}>{problem.difficulty}</td>
-                <td class="text-right">{problem.frequency.toFixed(0)}</td>
-                <td class="pl-2 text-zinc-500">{problem.topics.slice(0, 3).join(', ')}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left font-mono text-xs">
+            <thead class="text-zinc-500">
+              <tr><th class="py-0.5">Problem</th><th>Level</th><th class="text-right">Freq</th><th class="pl-2 max-md:hidden">Topics</th></tr>
+            </thead>
+            <tbody>
+              {#each pack.leetcode as problem (problem.url)}
+                <tr class="border-t border-zinc-200 dark:border-zinc-800">
+                  <td class="py-0.5"><a class="text-sky-600 hover:underline dark:text-sky-400" href={problem.url} target="_blank" rel="noreferrer">{problem.title}</a></td>
+                  <td class={DIFFICULTY_CLASS[problem.difficulty] ?? ''}>{problem.difficulty}</td>
+                  <td class="text-right">{problem.frequency.toFixed(0)}</td>
+                  <td class="pl-2 text-zinc-500 max-md:hidden">{problem.topics.slice(0, 3).join(', ')}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
         <p class="mt-1 text-xs text-zinc-500">
           From
           {#each Object.entries(pack.leetcode_credits) as [name, url], index (name)}{index > 0 ? ' and ' : ' '}<a class="hover:underline" href={url} target="_blank" rel="noreferrer">{name}</a>{/each}.

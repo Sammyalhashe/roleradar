@@ -18,7 +18,7 @@
   </p>
 {:else}
   <section class="space-y-3">
-    <div class="flex items-center gap-2">
+    <div class="flex items-center gap-2 max-md:flex-wrap">
       <ScoreBadge score={ranking.fit_score} />
       <span class="font-semibold">{ranking.verdict}</span>
       <span class="ml-auto font-mono text-[11px] text-zinc-500">{ranking.provider} · {ranking.model}</span>
@@ -38,7 +38,7 @@
       <h3 class="label">Buzzword decode</h3>
       <dl data-testid={testId('job-buzzwords')} class="space-y-1">
         {#each ranking.buzzword_decode as entry, index (index)}
-          <div class="flex gap-2">
+          <div class="flex flex-col md:flex-row md:gap-2">
             <dt class="font-mono font-semibold">{entry.phrase}</dt>
             <dd class="text-zinc-600 dark:text-zinc-400">→ {entry.meaning}</dd>
           </div>

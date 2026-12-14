@@ -84,3 +84,14 @@ export function toJobsQuery(filters: TabFilters): JobsQuery {
 export function toggleValue<T>(values: readonly T[], value: T): T[] {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
 }
+
+export function countActiveFilters(filters: TabFilters): number {
+  return [
+    filters.status.length > 0,
+    filters.workModes.length > 0,
+    filters.categories.length > 0,
+    filters.minScore !== null,
+    filters.includeExcluded,
+    filters.locationScope !== DEFAULT_FILTERS.locationScope,
+  ].filter(Boolean).length
+}

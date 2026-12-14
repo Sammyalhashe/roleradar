@@ -8,12 +8,25 @@ function initialDark(): boolean {
   return matchMedia('(prefers-color-scheme: dark)').matches
 }
 
+const THEME_COLORS = { light: '#fafafa', dark: '#09090b' }
+
+function syncThemeColor(dark: boolean) {
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', dark ? THEME_COLORS.dark : THEME_COLORS.light)
+}
+
 class Theme {
   dark = $state(initialDark())
+
+  constructor() {
+    syncThemeColor(this.dark)
+  }
 
   toggle() {
     this.dark = !this.dark
     document.documentElement.classList.toggle('dark', this.dark)
+    syncThemeColor(this.dark)
     browserStore.setItem(THEME_KEY, this.dark ? 'dark' : 'light')
   }
 }

@@ -101,7 +101,7 @@
     {:else}
     <div class="rounded border border-zinc-200 p-2 dark:border-zinc-800">
       <p class="label">Current file: {resume.filename}</p>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <input
           class="input"
           type="file"
@@ -121,7 +121,7 @@
       {#if error}<p class="text-red-500" role="alert">{error.message}</p>{/if}
     {/each}
 
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       {#if confirmingDelete}
         <span class="flex items-center gap-2">
           Delete this resume and its rankings?

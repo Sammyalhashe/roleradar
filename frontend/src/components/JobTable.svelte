@@ -3,13 +3,16 @@
   import { createQuery } from '@tanstack/svelte-query'
   import { api } from '../api/client'
   import { WORK_MODE_LABELS } from '../lib/format'
-  import { queryKeys } from '../lib/queries'
+  import { media } from '../lib/media.svelte'
+  import { queryKeys, useSetJobStatus } from '../lib/queries'
   import { ui } from '../lib/ui.svelte'
   import { toJobsQuery, type TabFilters } from '../lib/viewState'
+  import JobCard from './JobCard.svelte'
   import JobFilters from './JobFilters.svelte'
   import ScoreBadge from './ScoreBadge.svelte'
 
   const SEARCH_DEBOUNCE_MS = 250
+  const CARD_BATCH = 100
 
   let { resumeId }: { resumeId: number } = $props()
 
@@ -26,8 +29,27 @@
   const items = $derived(jobs.data?.items ?? [])
   const categories = $derived([...new Set((companies.data ?? []).map((company) => company.category))].sort())
 
+  const setStatus = useSetJobStatus()
+
   let searchText = $state(untrack(() => filters.text))
   let focusedIndex = $state(0)
+  let cardLimit = $state(CARD_BATCH)
+
+  $effect(() => {
+    void jobsQuery
+    cardLimit = CARD_BATCH
+  })
+
+  function revealMoreCards(sentinel: Element) {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) cardLimit += CARD_BATCH
+      },
+      { rootMargin: '600px' },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }
 
   $effect(() => {
     const text = searchText
@@ -77,6 +99,18 @@
   <p class="font-mono text-zinc-500">loading jobs…</p>
 {:else if items.length === 0}
   <p class="mt-8 text-center font-mono text-zinc-500">No jobs match. Run “Sync &amp; Rank” or loosen the filters.</p>
+{:else if media.isPhone}
+  <div class="overflow-hidden rounded border border-zinc-200 dark:border-zinc-800">
+    {#each items.slice(0, cardLimit) as job (job.id)}
+      <JobCard
+        {job}
+        busy={setStatus.isPending && setStatus.variables?.jobId === job.id}
+        onopen={() => (ui.selectedJobId = job.id)}
+        onstatus={(status) => setStatus.mutate({ resumeId, jobId: job.id, status })}
+      />
+    {/each}
+    {#if cardLimit < items.length}<div class="h-px" {@attach revealMoreCards}></div>{/if}
+  </div>
 {:else}
   <div class="overflow-x-auto rounded border border-zinc-200 dark:border-zinc-800">
     <table class="w-full border-collapse text-left text-xs">

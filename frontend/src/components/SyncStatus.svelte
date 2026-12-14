@@ -33,12 +33,12 @@
   }
 </script>
 
-<div class="relative flex items-center gap-2">
+<div class="flex items-center gap-2 md:relative">
   <button class="btn-primary font-mono" data-testid="sync-btn" disabled={running || startSync.isPending} onclick={start}>
     {running ? 'Syncing…' : 'Sync & Rank'}
   </button>
   <button
-    class="flex min-w-28 flex-col rounded px-1 text-left font-mono text-xs hover:bg-zinc-200 dark:hover:bg-zinc-800"
+    class="flex min-w-28 flex-col rounded max-md:min-w-0 px-1 text-left font-mono text-xs hover:bg-zinc-200 dark:hover:bg-zinc-800"
     aria-expanded={showLog}
     title="Toggle sync log"
     onclick={() => (showLog = !showLog)}
@@ -58,7 +58,7 @@
 
   {#if showLog && run}
     <div
-      class="absolute right-0 top-full z-30 mt-1 w-96 rounded border border-zinc-300 bg-white p-2 font-mono text-xs shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
+      class="absolute top-full z-30 mt-1 rounded max-md:inset-x-2 md:right-0 md:w-96 border border-zinc-300 bg-white p-2 font-mono text-xs shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
     >
       <div class="mb-1 flex items-center justify-between text-zinc-500">
         <span>run #{run.id} · {run.status} · {run.phase}</span>

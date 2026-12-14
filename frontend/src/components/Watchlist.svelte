@@ -76,7 +76,7 @@
 
 <Modal title="Company watchlist" wide onclose={() => ui.closeModal()}>
   <div class="space-y-3">
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <button class="btn-primary" onclick={() => (draft = emptyDraft())}>+ Add company</button>
       <button class="btn" disabled={verifyAll.isPending} onclick={() => verifyAll.mutate()}>
         {verifyAll.isPending ? 'Verifying…' : 'Verify all'}
@@ -120,38 +120,40 @@
     {#each grouped as [category, members] (category)}
       <section>
         <h3 class="label">{category} ({members.length})</h3>
-        <table class="w-full text-left text-xs">
-          <tbody>
-            {#each members as company (company.id)}
-              <tr class="border-t border-zinc-200 dark:border-zinc-800 {company.enabled ? '' : 'opacity-50'}">
-                <td class="w-8 py-1">
-                  <input
-                    type="checkbox"
-                    aria-label="Enable {company.name}"
-                    checked={company.enabled}
-                    onchange={() => toggleEnabled.mutate(company)}
-                  />
-                </td>
-                <td class="py-1 font-medium">{company.name}</td>
-                <td class="py-1 font-mono text-zinc-500">{company.ats_type}{company.slug ? `:${company.slug}` : ''}</td>
-                <td class="py-1">
-                  <span class="rounded px-1.5 py-0.5 font-mono text-[11px] {statusStyle(company.verify_status)}" title={company.verify_note ?? ''}>
-                    {company.verify_status}
-                  </span>
-                </td>
-                <td class="py-1 font-mono">{company.job_count ?? 0} jobs</td>
-                <td class="py-1 font-mono text-zinc-500">verified {formatDate(company.last_verified_at)}</td>
-                <td class="py-1 text-right">
-                  <button class="btn !py-0" onclick={() => edit(company)}>Edit</button>
-                  <button
-                    class="btn-danger !py-0"
-                    onclick={() => confirm(`Delete ${company.name}?`) && remove.mutate(company)}>Delete</button
-                  >
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <tbody>
+              {#each members as company (company.id)}
+                <tr class="border-t border-zinc-200 dark:border-zinc-800 {company.enabled ? '' : 'opacity-50'}">
+                  <td class="w-8 py-1">
+                    <input
+                      type="checkbox"
+                      aria-label="Enable {company.name}"
+                      checked={company.enabled}
+                      onchange={() => toggleEnabled.mutate(company)}
+                    />
+                  </td>
+                  <td class="py-1 font-medium">{company.name}</td>
+                  <td class="py-1 font-mono text-zinc-500 max-md:hidden">{company.ats_type}{company.slug ? `:${company.slug}` : ''}</td>
+                  <td class="py-1">
+                    <span class="rounded px-1.5 py-0.5 font-mono text-[11px] {statusStyle(company.verify_status)}" title={company.verify_note ?? ''}>
+                      {company.verify_status}
+                    </span>
+                  </td>
+                  <td class="whitespace-nowrap py-1 font-mono">{company.job_count ?? 0} jobs</td>
+                  <td class="py-1 font-mono text-zinc-500 max-md:hidden">verified {formatDate(company.last_verified_at)}</td>
+                  <td class="py-1 text-right">
+                    <button class="btn !py-0" onclick={() => edit(company)}>Edit</button>
+                    <button
+                      class="btn-danger !py-0"
+                      onclick={() => confirm(`Delete ${company.name}?`) && remove.mutate(company)}>Delete</button
+                    >
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
       </section>
     {/each}
   </div>

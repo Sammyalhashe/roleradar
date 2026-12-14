@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { media } from '../lib/media.svelte'
   import { useResumes, useStartSync, useStatus } from '../lib/queries'
   import { ui } from '../lib/ui.svelte'
   import JobDrawer from './JobDrawer.svelte'
@@ -21,6 +22,12 @@
   $effect(() => {
     const first = resumes[0]
     if (first && !activeResume) ui.selectTab(first.id)
+  })
+
+  $effect(() => {
+    if (!media.isPhone || (ui.selectedJobId === null && ui.openModal === null)) return
+    document.documentElement.style.overflow = 'hidden'
+    return () => (document.documentElement.style.overflow = '')
   })
 
   function rerank(resumeId: number) {
@@ -47,7 +54,7 @@
   {:else}
     {#if staleCount > 0}
       <div
-        class="mb-2 flex items-center justify-between rounded border border-amber-400 bg-amber-50 px-3 py-1.5 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+        class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded border border-amber-400 bg-amber-50 px-3 py-1.5 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
       >
         <span>Rankings stale for {staleCount} job{staleCount === 1 ? '' : 's'} — this resume changed since they were scored.</span>
         <button class="btn-primary" disabled={startSync.isPending} onclick={() => rerank(activeResume.id)}>Re-rank</button>

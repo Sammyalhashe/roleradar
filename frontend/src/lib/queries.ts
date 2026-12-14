@@ -1,6 +1,6 @@
 import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query'
 import { api, type JobsQuery } from '../api/client'
-import type { SyncRequest } from '../api/types'
+import type { JobStatus, SyncRequest } from '../api/types'
 import { syncRefetchInterval } from './syncPolling'
 
 export const queryKeys = {
@@ -55,4 +55,17 @@ export function useInvalidateAfterSync() {
       client.invalidateQueries({ queryKey: queryKeys.companies }),
       client.invalidateQueries({ queryKey: queryKeys.status }),
     ])
+}
+
+export function useSetJobStatus() {
+  const client = useQueryClient()
+  return createMutation(() => ({
+    mutationFn: ({ resumeId, jobId, status }: { resumeId: number; jobId: number; status: JobStatus }) =>
+      api.setJobStatus(resumeId, jobId, status),
+    onSuccess: (detail, { resumeId, jobId }) => {
+      client.setQueryData(queryKeys.job(resumeId, jobId), detail)
+      void client.invalidateQueries({ queryKey: queryKeys.jobs(resumeId) })
+      void client.invalidateQueries({ queryKey: queryKeys.resumes })
+    },
+  }))
 }
