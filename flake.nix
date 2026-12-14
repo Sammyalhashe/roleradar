@@ -52,6 +52,8 @@
               opentelemetry-api
               pywebpush
               mcp
+              python-docx
+              fpdf2
             ] ++ pythonPackages.uvicorn.optional-dependencies.standard
               ++ pythonPackages.sqlalchemy.optional-dependencies.asyncio;
             pythonRelaxDeps = true;

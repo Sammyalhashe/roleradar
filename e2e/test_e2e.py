@@ -1,3 +1,4 @@
+import json
 import re
 import time
 from pathlib import Path
@@ -7,6 +8,7 @@ from playwright.sync_api import Locator, Page, expect
 
 from mock_server import (
     API_KEY,
+    COVER_LETTER_TEXT,
     DISCOVERED_TITLE,
     MODEL,
     PREP_CONCEPT,
@@ -294,6 +296,62 @@ def test_interview_prep_pack_shows_every_section(page: Page, api_app_url: str, m
     expect(page.get_by_test_id("prep-leetcode")).to_contain_text("Two Sum")
     expect(page.get_by_test_id("prep-focus")).to_contain_text(PREP_FOCUS_ACTION)
     expect(page.get_by_test_id("prep-note")).to_have_count(0)
+
+
+def test_cover_letter_is_written_edited_downloaded_and_regenerated(
+    page: Page, api_app_url: str, mock_world: MockWorld
+) -> None:
+    api = httpx.Client(base_url=api_app_url, timeout=10)
+    api.post(
+        "/api/providers",
+        json={
+            "type": "local",
+            "name": "E2E Mock",
+            "base_url": f"{mock_world.url}/v1",
+            "model": MODEL,
+            "api_key": API_KEY,
+        },
+    ).raise_for_status()
+    resume = api.post(
+        "/api/resumes",
+        files={"file": ("letter.txt", b"C++ kernel bypass engineer", "text/plain")},
+        data={"label": "Letter Resume"},
+    )
+    resume.raise_for_status()
+    api.patch(
+        f"/api/resumes/{resume.json()['id']}", json={"cover_letter_sample": "Hello there,\n\nCheers, Alex"}
+    ).raise_for_status()
+    api.post("/api/sync", json={"scrape": True, "discover": False, "rank": True}).raise_for_status()
+    assert wait_for_sync(api_app_url)["status"] == "succeeded"
+    calls_before = len(mock_world.calls_of("cover_letter"))
+
+    page.goto(api_app_url)
+    select_tab(page, "Letter Resume")
+    page.get_by_test_id("job-row").filter(has_text="Senior C++ Low-Latency Trading Engineer").click()
+    page.get_by_test_id("cover-letter-start").click()
+
+    body = page.get_by_test_id("cover-letter-body")
+    expect(body).to_have_value(COVER_LETTER_TEXT, timeout=20_000)
+    assert "Cheers, Alex" in json.dumps(mock_world.calls_of("cover_letter")[calls_before].payload)
+
+    body.fill("My edited letter.")
+    page.get_by_test_id("cover-letter-save").click()
+    expect(page.get_by_test_id("cover-letter-save")).to_be_disabled()
+    page.reload()
+    page.get_by_test_id("job-row").filter(has_text="Senior C++ Low-Latency Trading Engineer").click()
+    expect(page.get_by_test_id("cover-letter-body")).to_have_value("My edited letter.")
+
+    docx_href = page.get_by_test_id("cover-letter-docx").get_attribute("href")
+    download = httpx.get(f"{api_app_url}{docx_href}")
+    assert download.status_code == 200 and download.content[:2] == b"PK"
+
+    page.get_by_test_id("cover-letter-notes").fill("shorter, lead with the gateway")
+    page.get_by_test_id("cover-letter-regenerate").click()
+    page.get_by_test_id("cover-letter-confirm-yes").click()
+    expect(page.get_by_test_id("cover-letter-body")).to_have_value(COVER_LETTER_TEXT, timeout=20_000)
+    regenerated = mock_world.calls_of("cover_letter")[-1].payload
+    assert "Revise this draft: shorter, lead with the gateway" in json.dumps(regenerated)
+    assert "My edited letter." in json.dumps(regenerated)
 
 
 def test_app_is_installable_and_offers_notifications(page: Page, api_app_url: str) -> None:

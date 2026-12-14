@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from roleradar.resumes import content_hash, extract_text
+from roleradar.resumes import SAMPLE_TYPES, content_hash, extract_text
 
 FIXTURES = Path(__file__).parent / "fixtures" / "resumes"
 TECH_TOKENS = [
@@ -102,3 +102,28 @@ def test_unparseable_inputs_raise_value_error():
 
 def test_content_hash_is_stable():
     assert content_hash("abc") == content_hash("abc") != content_hash("abd")
+
+
+def _make_docx(*paragraphs: str) -> bytes:
+    from docx import Document
+
+    doc = Document()
+    for text in paragraphs:
+        doc.add_paragraph(text)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def test_docx_is_extracted_only_when_the_caller_allows_it():
+    data = _make_docx("Dear Team,", "", "I ship C++20/23 systems.")
+    assert extract_text("letter.docx", data, allowed=SAMPLE_TYPES) == "Dear Team,\n\nI ship C++20/23 systems."
+    with pytest.raises(ValueError):
+        extract_text("letter.docx", data)
+
+
+def test_corrupt_docx_raises_value_error():
+    with pytest.raises(ValueError):
+        extract_text("letter.docx", b"not a zip", allowed=SAMPLE_TYPES)
+    with pytest.raises(ValueError):
+        extract_text("letter.docx", _make_docx(), allowed=SAMPLE_TYPES)

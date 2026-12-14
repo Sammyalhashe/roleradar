@@ -38,6 +38,9 @@ class ResumeOut(ORM):
     active: bool
     text_preview: str = ""
     stale_ranking_count: int = 0
+    has_cover_letter_sample: bool = False
+    cover_letter_sample_filename: str | None = None
+    cover_letter_sample_preview: str = ""
     created_at: datetime
     updated_at: datetime
 
@@ -54,6 +57,7 @@ class ResumeUpdate(BaseModel):
     track_tags: list[str] | None = None
     standing_context: str | None = None
     active: bool | None = None
+    cover_letter_sample: str | None = None
 
 
 class ResumeReorder(BaseModel):
@@ -158,6 +162,30 @@ class PrepFocusItem(BaseModel):
     concept: str
     why: str
     action: str
+
+
+class CoverLetterRequest(BaseModel):
+    instructions: str | None = None
+    force: bool = False
+
+
+class CoverLetterEdit(BaseModel):
+    body: str
+
+
+class CoverLetterOut(BaseModel):
+    id: int
+    job_id: int
+    resume_id: int
+    status: Literal["pending", "ready", "failed"]
+    error: str | None
+    body: str
+    edited: bool
+    instructions: str | None
+    provider: str | None
+    model: str | None
+    stale: bool
+    updated_at: datetime
 
 
 class PrepOut(BaseModel):

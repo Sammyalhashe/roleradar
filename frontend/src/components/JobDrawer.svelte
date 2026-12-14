@@ -5,6 +5,7 @@
   import { WORK_MODE_LABELS, formatDate } from '../lib/format'
   import { queryKeys, useSetJobStatus } from '../lib/queries'
   import CompareView from './CompareView.svelte'
+  import CoverLetter from './CoverLetter.svelte'
   import InterviewPrep from './InterviewPrep.svelte'
   import RankingDetail from './RankingDetail.svelte'
 
@@ -126,6 +127,8 @@
       <RankingDetail ranking={detail.ranking ?? null} />
 
       <InterviewPrep {resumeId} {jobId} />
+
+      <CoverLetter {resumeId} {jobId} hasSample={resumes.find((r) => r.id === resumeId)?.has_cover_letter_sample ?? false} />
 
       {#if otherResumes.length > 0}
         <div class="flex items-center gap-2 font-mono text-xs">

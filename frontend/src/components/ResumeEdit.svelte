@@ -22,13 +22,20 @@
   let tags = $state(initial.tags)
   let context = $state(initial.context)
   let replacement = $state<File | null>(null)
+  let pastedSample = $state('')
+  let sampleFile = $state<File | null>(null)
   let confirmingDelete = $state(false)
 
   const refreshResumes = () => client.invalidateQueries({ queryKey: queryKeys.resumes })
 
   const save = createMutation(() => ({
     mutationFn: () =>
-      api.updateResume(resume.id, { label: label.trim(), track_tags: parseTags(tags), standing_context: context }),
+      api.updateResume(resume.id, {
+        label: label.trim(),
+        track_tags: parseTags(tags),
+        standing_context: context,
+        ...(pastedSample.trim() ? { cover_letter_sample: pastedSample } : {}),
+      }),
     onSuccess: async () => {
       await refreshResumes()
       ui.closeModal()
@@ -36,6 +43,14 @@
   }))
   const replaceFile = createMutation(() => ({
     mutationFn: (file: File) => api.replaceResumeFile(resume.id, file),
+    onSuccess: refreshResumes,
+  }))
+  const uploadSample = createMutation(() => ({
+    mutationFn: (file: File) => api.uploadCoverLetterSample(resume.id, file),
+    onSuccess: refreshResumes,
+  }))
+  const clearSample = createMutation(() => ({
+    mutationFn: () => api.clearCoverLetterSample(resume.id),
     onSuccess: refreshResumes,
   }))
   const refresh = createMutation(() => ({
@@ -124,7 +139,40 @@
     </div>
     {/if}
 
-    {#each [save.error, replaceFile.error, refresh.error, remove.error] as error, index (index)}
+    <div class="rounded border border-zinc-200 p-2 dark:border-zinc-800" data-testid="cover-letter-sample">
+      <p class="label">Sample cover letter (optional)</p>
+      <p class="mb-1 text-xs text-zinc-500">When set, generated cover letters imitate its style.</p>
+      {#if resume.has_cover_letter_sample}
+        <div class="mb-2 text-xs" data-testid="cover-letter-sample-current">
+          <p class="font-semibold">{resume.cover_letter_sample_filename ?? 'Pasted sample'}</p>
+          <p class="whitespace-pre-wrap font-mono text-zinc-500">{resume.cover_letter_sample_preview}</p>
+        </div>
+      {/if}
+      <textarea
+        class="input h-24 font-mono text-xs"
+        placeholder="Paste a sample cover letter (applied on Save)"
+        aria-label="Pasted sample cover letter"
+        bind:value={pastedSample}
+      ></textarea>
+      <div class="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          class="input"
+          type="file"
+          accept=".pdf,.docx,.md,.txt"
+          aria-label="Sample cover letter file"
+          onchange={(event) => (sampleFile = event.currentTarget.files?.[0] ?? null)}
+        />
+        <button class="btn whitespace-nowrap" disabled={!sampleFile || uploadSample.isPending} onclick={() => sampleFile && uploadSample.mutate(sampleFile)}>
+          Upload file
+        </button>
+        {#if resume.has_cover_letter_sample}
+          <button class="btn whitespace-nowrap" disabled={clearSample.isPending} onclick={() => clearSample.mutate()}>Clear</button>
+        {/if}
+      </div>
+      {#if uploadSample.isSuccess}<p class="mt-1 text-xs text-emerald-500">Sample uploaded.</p>{/if}
+    </div>
+
+    {#each [save.error, replaceFile.error, refresh.error, remove.error, uploadSample.error, clearSample.error] as error, index (index)}
       {#if error}<p class="text-red-500" role="alert">{error.message}</p>{/if}
     {/each}
 

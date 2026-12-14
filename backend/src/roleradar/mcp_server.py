@@ -1,5 +1,6 @@
 """MCP tools over the running app. Mounted inside the FastAPI process because sync state lives in memory."""
 
+import asyncio
 import functools
 import hashlib
 import hmac
@@ -28,6 +29,7 @@ from roleradar.ai import tools
 from roleradar.ai.providers import build_provider
 from roleradar.api.companies import _out as company_rows
 from roleradar.api.companies import add_company
+from roleradar.api.coverletter import get_letter, start_letter
 from roleradar.api.deps import active_provider_row, load_app_settings, provider_config, provider_out
 from roleradar.api.jobs import _detail, _rows_for_resume, _to_row, filter_and_sort, set_status
 from roleradar.api.resumes import to_out as resume_out
@@ -49,6 +51,8 @@ MAX_RESULTS = 100
 MAX_LOG_LINES = 200
 MAX_AUDITED_VALUE_CHARS = 80
 MAX_AUDITED_RESULT_CHARS = 200
+COVER_LETTER_WAIT_SECONDS = 60
+COVER_LETTER_POLL_SECONDS = 0.25
 OPEN_STATUSES = [JobStatusValue.unreviewed, JobStatusValue.saved, JobStatusValue.applied]
 VERDICT_NAMES = [v.value for v in Verdict]
 
@@ -56,7 +60,7 @@ mcp = MCPServer(
     "roleradar",
     instructions=(
         "Query and manage a RoleRadar job tracker. Read tools are free. Writes are audited; add_job with "
-        "rank_now and start_sync with rank or discover spend AI credit."
+        "rank_now, start_sync with rank or discover, and generate_cover_letter spend AI credit."
     ),
 )
 
@@ -550,6 +554,57 @@ async def _rank_now(session: AsyncSession, job: Job, resume: int | str | None, c
         ranked.append({"resume": target.label, "fit_score": result.fit_score, "verdict": result.verdict})
     note = f"Spent {provider.usage['calls']} AI call(s) of provider credit."
     return {"ranked": ranked, **({"rank_errors": errors} if errors else {}), "note": note}
+
+
+def _letter_payload(letter: Any) -> dict[str, Any]:
+    if letter is None:
+        return {"status": "none"}
+    payload: dict[str, Any] = {"status": letter.status, "edited": letter.edited, "stale": letter.stale}
+    if letter.status == "ready":
+        payload["letter"] = letter.body
+    if letter.status == "failed":
+        payload["error"] = letter.error
+    return payload
+
+
+@read_tool
+async def get_cover_letter(job_id: int, resume: int | str | None = None) -> str:
+    """The saved cover letter for a job and resume, or status none. Free: never calls the AI."""
+    async with db.sessionmaker()() as session:
+        target = await _resume(session, resume)
+        await _require_job(session, job_id)
+        return _json(_letter_payload(await get_letter(session, target.id, job_id)))
+
+
+@write_tool
+async def generate_cover_letter(
+    job_id: int, resume: int | str | None = None, instructions: str | None = None, force: bool = False
+) -> str:
+    """Write a cover letter for a job from one resume, replacing any saved letter. A letter the user
+    edited by hand is kept unless force=true. Spends AI credit. Waits up to 60 s, then returns status
+    pending; poll get_cover_letter."""
+    async with db.sessionmaker()() as session:
+        resume_id = (await _resume(session, resume)).id
+        await _require_job(session, job_id)
+        existing = await get_letter(session, resume_id, job_id)
+        if existing is not None and existing.edited and not force:
+            raise ToolError("The saved letter has hand edits; pass force=true to replace them.")
+        with _api_errors():
+            await start_letter(session, resume_id, job_id, instructions, force=True)
+        deadline = asyncio.get_running_loop().time() + COVER_LETTER_WAIT_SECONDS
+        while True:
+            await session.rollback()
+            letter = await get_letter(session, resume_id, job_id)
+            if letter.status != "pending" or asyncio.get_running_loop().time() >= deadline:
+                break
+            await asyncio.sleep(COVER_LETTER_POLL_SECONDS)
+    payload = _letter_payload(letter)
+    payload["note"] = (
+        "Spent AI credit on this generation."
+        if letter.status != "pending"
+        else "Still writing and spending AI credit; call get_cover_letter in a minute."
+    )
+    return _json(payload)
 
 
 @write_tool

@@ -12,9 +12,12 @@ from sqlalchemy import select
 
 from roleradar import db, mcp_server
 from roleradar.ai import tools
+from roleradar.ai.providers import LLMProvider, ProviderConfig
 from roleradar.config import get_settings
+from roleradar.coverletter import runner as cover_letter_runner
 from roleradar.models import (
     Company,
+    CoverLetter,
     Job,
     JobStatus,
     Provider,
@@ -40,6 +43,8 @@ EXPECTED_TOOLS = {
     "add_to_watchlist",
     "start_sync",
     "cancel_sync",
+    "generate_cover_letter",
+    "get_cover_letter",
 }
 SECRET_KEY = "sk-live-0123456789abcdef"
 VENICE = "https://venice.test/api/v1"
@@ -775,3 +780,108 @@ async def test_the_spa_catch_all_does_not_shadow_the_endpoint(http, tmp_path):
     ):
         assert (await rpc(c, "tools/list")).status_code == 200
         assert (await c.get("/anything")).text == "<html>spa</html>"
+
+
+class LetterProvider(LLMProvider):
+    def __init__(self):
+        self.config = ProviderConfig(type="local", model="m")
+        self.gate: asyncio.Event | None = None
+        self.users: list[str] = []
+
+    async def test_connection(self):
+        raise NotImplementedError
+
+    async def run_agent(self, system, user, tools, max_steps=8):
+        raise NotImplementedError
+
+    async def complete_json(self, system, user, json_schema, web_search=False):
+        self.users.append(user)
+        if self.gate:
+            await self.gate.wait()
+        return {"letter": "Dear Acme,\n\nHire me."}
+
+
+@pytest.fixture
+def letters(monkeypatch):
+    fake = LetterProvider()
+    monkeypatch.setattr(cover_letter_runner, "build_provider", lambda config: fake)
+    return fake
+
+
+async def _activate_provider() -> None:
+    async with db.sessionmaker()() as s:
+        s.add(Provider(type="local", name="P", model="m", is_active=True))
+        await s.commit()
+
+
+async def test_generate_cover_letter_returns_the_letter_and_says_it_spends_credit(
+    client, seeded, letters, caplog
+):
+    await _activate_provider()
+    with caplog.at_level(logging.INFO, logger="roleradar.mcp"):
+        result = await ok(client, "generate_cover_letter", job_id=seeded["jobs"][0], resume="quant")
+    assert result["status"] == "ready"
+    assert result["letter"] == "Dear Acme,\n\nHire me."
+    assert "credit" in result["note"]
+    assert any("tool=generate_cover_letter" in r.getMessage() for r in caplog.records)
+    await cover_letter_runner.wait_idle()
+
+
+async def test_generate_cover_letter_passes_notes_and_reports_pending_after_the_wait(
+    client, seeded, letters, monkeypatch
+):
+    await _activate_provider()
+    monkeypatch.setattr(mcp_server, "COVER_LETTER_WAIT_SECONDS", 0.2)
+    letters.gate = asyncio.Event()
+    pending = await ok(client, "generate_cover_letter", job_id=seeded["jobs"][0], resume=seeded["quant"])
+    assert pending["status"] == "pending"
+    assert "letter" not in pending
+
+    letters.gate.set()
+    await cover_letter_runner.wait_idle()
+    fetched = await ok(client, "get_cover_letter", job_id=seeded["jobs"][0], resume=seeded["quant"])
+    assert fetched["status"] == "ready" and fetched["letter"].startswith("Dear Acme")
+
+    await ok(
+        client, "generate_cover_letter", job_id=seeded["jobs"][0], resume="quant", instructions="shorter"
+    )
+    await cover_letter_runner.wait_idle()
+    assert "Revise this draft: shorter" in letters.users[-1]
+
+
+async def test_generate_cover_letter_keeps_hand_edits_unless_forced(client, seeded, letters):
+    await _activate_provider()
+    job_id = seeded["jobs"][0]
+    await ok(client, "generate_cover_letter", job_id=job_id, resume="quant")
+    await cover_letter_runner.wait_idle()
+    async with db.sessionmaker()() as s:
+        letter = (await s.execute(select(CoverLetter))).scalar_one()
+        letter.body, letter.edited = "My own words.", True
+        await s.commit()
+
+    message, is_error = await call(client, "generate_cover_letter", job_id=job_id, resume="quant")
+    assert is_error and "force" in message
+    assert (await ok(client, "get_cover_letter", job_id=job_id, resume="quant"))["letter"] == "My own words."
+
+    forced = await ok(client, "generate_cover_letter", job_id=job_id, resume="quant", force=True)
+    assert forced["letter"].startswith("Dear Acme")
+    await cover_letter_runner.wait_idle()
+
+
+async def test_generate_cover_letter_without_a_provider_is_a_clear_error(client, seeded, letters):
+    message, is_error = await call(client, "generate_cover_letter", job_id=seeded["jobs"][0], resume="quant")
+    assert is_error and "provider" in message.lower()
+
+
+async def test_generate_cover_letter_rejects_unknown_job_and_resume(client, seeded, letters):
+    await _activate_provider()
+    _, job_error = await call(client, "generate_cover_letter", job_id=9999, resume="quant")
+    _, resume_error = await call(client, "generate_cover_letter", job_id=seeded["jobs"][0], resume="Nope")
+    assert job_error and resume_error
+
+
+async def test_get_cover_letter_is_free_and_reports_when_none_exists(client, seeded, caplog):
+    with caplog.at_level(logging.INFO, logger="roleradar.mcp"):
+        result = await ok(client, "get_cover_letter", job_id=seeded["jobs"][0], resume="quant")
+    assert result == {"status": "none"}
+    assert not [r for r in caplog.records if r.name == "roleradar.mcp"]

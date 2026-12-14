@@ -42,6 +42,7 @@ PREP_COMPANY, PREP_COMPANY_SLUG = "Mock HFT", "mock-hft"
 PREP_CONCEPT = "C++ memory model"
 PREP_QUESTION = "Design a market data feed handler"
 PREP_FOCUS_ACTION = "Ask about the comp band early"
+COVER_LETTER_TEXT = "Dear Mock HFT,\n\nI have built kernel bypass gateways.\n\nSincerely,\nAlex Trader"
 LEETCODE_LIQUIDSLR_CSV = (
     "Difficulty,Title,Frequency,Acceptance Rate,Link,Topics\n"
     'MEDIUM,LRU Cache,88.0,0.4,https://leetcode.com/problems/lru-cache,"Design, Hash Table"\n'
@@ -235,6 +236,9 @@ def _chat_reply(world: MockWorld, authorization: str | None, payload: dict[str, 
     elif "job-discovery agent" in system:
         world.llm_calls.append(LLMCall("discovery", authorization, payload))
         message = _discovery_reply(messages, world.url)
+    elif "cover letter writer" in system:
+        world.llm_calls.append(LLMCall("cover_letter", authorization, payload))
+        message = {"role": "assistant", "content": json.dumps({"letter": COVER_LETTER_TEXT})}
     elif prep := _prep_reply(system, world.url):
         kind, result = prep
         world.llm_calls.append(LLMCall(kind, authorization, payload))

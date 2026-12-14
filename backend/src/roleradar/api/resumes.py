@@ -13,12 +13,13 @@ from roleradar.api.deps import Session, load_app_settings
 from roleradar.config import get_settings
 from roleradar.models import Ranking, Resume
 from roleradar.ranking import profile_hash
-from roleradar.resumes import SUPPORTED_TYPES, content_hash, extract_text, remote
+from roleradar.resumes import SAMPLE_TYPES, SUPPORTED_TYPES, content_hash, extract_text, remote
 from roleradar.schemas import ResumeDefaults, ResumeFromUrl, ResumeOut, ResumeReorder, ResumeUpdate
 
 router = APIRouter(prefix="/api/resumes", tags=["resumes"])
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 UPLOAD_CHUNK_BYTES = 64 * 1024
+COVER_LETTER_PREVIEW_CHARS = 300
 
 
 def _parse_tags(raw: str | None) -> list[str]:
@@ -33,24 +34,25 @@ def _parse_tags(raw: str | None) -> list[str]:
     return [t.strip() for t in raw.split(",") if t.strip()]
 
 
-async def _read_upload(file: UploadFile) -> tuple[str, bytes, str]:
-    filename = file.filename or "resume.txt"
+async def _read_upload(file: UploadFile, kind: str = "resume") -> tuple[str, bytes, str]:
+    allowed = SAMPLE_TYPES if kind == "cover letter" else SUPPORTED_TYPES
+    filename = file.filename or f"{kind.replace(' ', '-')}.txt"
     file_type = Path(filename).suffix.lower().lstrip(".")
-    if file_type not in SUPPORTED_TYPES:
-        raise HTTPException(415, f"Unsupported resume type .{file_type}; use pdf, tex, md or txt")
+    if file_type not in allowed:
+        raise HTTPException(415, f"Unsupported {kind} type .{file_type}; use {', '.join(sorted(allowed))}")
     chunks, size = [], 0
     while chunk := await file.read(UPLOAD_CHUNK_BYTES):
         size += len(chunk)
         if size > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, "Resume file too large")
+            raise HTTPException(413, f"{kind.capitalize()} file too large")
         chunks.append(chunk)
     data = b"".join(chunks)
     try:
-        text = await asyncio.to_thread(extract_text, filename, data)
+        text = await asyncio.to_thread(extract_text, filename, data, allowed)
     except ValueError as e:
         raise HTTPException(422, f"Could not extract text: {e}") from e
     if not text.strip():
-        raise HTTPException(422, "No text could be extracted from the resume")
+        raise HTTPException(422, f"No text could be extracted from the {kind}")
     return filename, data, text
 
 
@@ -73,6 +75,8 @@ async def to_out(session: Session, resume: Resume) -> ResumeOut:
     out = ResumeOut.model_validate(resume)
     out.text_preview = resume.extracted_text[:600]
     out.stale_ranking_count = stale or 0
+    out.has_cover_letter_sample = bool(resume.cover_letter_sample)
+    out.cover_letter_sample_preview = (resume.cover_letter_sample or "")[:COVER_LETTER_PREVIEW_CHARS]
     return out
 
 
@@ -132,7 +136,11 @@ async def get_resume(session: Session, resume_id: int) -> ResumeOut:
 @router.patch("/{resume_id}", response_model=ResumeOut)
 async def update_resume(session: Session, resume_id: int, body: ResumeUpdate) -> ResumeOut:
     resume = await get_resume_or_404(session, resume_id)
-    for k, v in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    if "cover_letter_sample" in changes:
+        resume.cover_letter_sample = (changes.pop("cover_letter_sample") or "").strip() or None
+        resume.cover_letter_sample_filename = None
+    for k, v in changes.items():
         setattr(resume, k, v)
     await session.commit()
     return await to_out(session, resume)
@@ -156,6 +164,23 @@ async def replace_resume_file(session: Session, resume_id: int, file: UploadFile
     old_path = _apply_document(resume, filename, data, text)
     await session.commit()
     await asyncio.to_thread(old_path.unlink, missing_ok=True)
+    return await to_out(session, resume)
+
+
+@router.put("/{resume_id}/cover-letter-sample", response_model=ResumeOut)
+async def upload_cover_letter_sample(session: Session, resume_id: int, file: UploadFile) -> ResumeOut:
+    resume = await get_resume_or_404(session, resume_id)
+    filename, _, text = await _read_upload(file, "cover letter")
+    resume.cover_letter_sample, resume.cover_letter_sample_filename = text, filename
+    await session.commit()
+    return await to_out(session, resume)
+
+
+@router.delete("/{resume_id}/cover-letter-sample", response_model=ResumeOut)
+async def clear_cover_letter_sample(session: Session, resume_id: int) -> ResumeOut:
+    resume = await get_resume_or_404(session, resume_id)
+    resume.cover_letter_sample, resume.cover_letter_sample_filename = None, None
+    await session.commit()
     return await to_out(session, resume)
 
 

@@ -5,6 +5,8 @@ import type {
   CompanyOut,
   CompanyUpdate,
   ConnectionTestResult,
+  CoverLetterOut,
+  CoverLetterRequest,
   JobCompare,
   JobDetail,
   JobList,
@@ -150,6 +152,12 @@ export const api = {
     form.append('file', file)
     return request<ResumeOut>('PUT', `/api/resumes/${id}/file`, { form })
   },
+  uploadCoverLetterSample: (id: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<ResumeOut>('PUT', `/api/resumes/${id}/cover-letter-sample`, { form })
+  },
+  clearCoverLetterSample: (id: number) => request<ResumeOut>('DELETE', `/api/resumes/${id}/cover-letter-sample`),
   deleteResume: (id: number) => request<void>('DELETE', `/api/resumes/${id}`),
   reorderResumes: (resumeIds: number[]) =>
     request<ResumeOut[]>('POST', '/api/resumes/reorder', { json: { resume_ids: resumeIds } }),
@@ -166,6 +174,14 @@ export const api = {
     request<PrepOut>('POST', `${jobPath(resumeId, jobId)}/prep${force ? '?force=true' : ''}`),
   buildPrepFocus: (resumeId: number, jobId: number) =>
     request<PrepOut>('POST', `${jobPath(resumeId, jobId)}/prep/focus`),
+  coverLetter: (resumeId: number, jobId: number) =>
+    request<CoverLetterOut | null>('GET', `${jobPath(resumeId, jobId)}/cover-letter`),
+  writeCoverLetter: (resumeId: number, jobId: number, body: CoverLetterRequest) =>
+    request<CoverLetterOut>('POST', `${jobPath(resumeId, jobId)}/cover-letter`, { json: body }),
+  saveCoverLetter: (resumeId: number, jobId: number, body: string) =>
+    request<CoverLetterOut>('PUT', `${jobPath(resumeId, jobId)}/cover-letter`, { json: { body } }),
+  coverLetterDownloadUrl: (resumeId: number, jobId: number, format: 'docx' | 'pdf') =>
+    `${jobPath(resumeId, jobId)}/cover-letter/download?format=${format}`,
   compareJob: (jobId: number, a: number, b: number) =>
     request<JobCompare>('GET', `/api/jobs/${jobId}/compare?a=${a}&b=${b}`),
   overridePrefilter: (jobId: number, override: boolean) =>

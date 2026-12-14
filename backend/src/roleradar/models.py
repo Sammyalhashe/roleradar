@@ -85,6 +85,8 @@ class Resume(Base):
     source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True, default=None)
     track_tags: Mapped[list[str]] = mapped_column(default=list)
     standing_context: Mapped[str] = mapped_column(Text, default="")
+    cover_letter_sample: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    cover_letter_sample_filename: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
     tab_order: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -205,6 +207,26 @@ class InterviewPrepFocus(Base):
     resume_hash: Mapped[str] = mapped_column(String(64))
     items: Mapped[list[dict[str, Any]]] = mapped_column(default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CoverLetter(Base):
+    __tablename__ = "cover_letters"
+    __table_args__ = (UniqueConstraint("job_id", "resume_id", name="uq_cover_letter"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
+    resume_id: Mapped[int] = mapped_column(ForeignKey("resumes.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    error: Mapped[str | None] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text, default="")
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    instructions: Mapped[str | None] = mapped_column(Text)
+    job_hash: Mapped[str] = mapped_column(String(64), default="")
+    resume_hash: Mapped[str] = mapped_column(String(64), default="")
+    provider: Mapped[str | None] = mapped_column(String(20))
+    model: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class Provider(Base):

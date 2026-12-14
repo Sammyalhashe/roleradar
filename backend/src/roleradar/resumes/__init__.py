@@ -2,11 +2,13 @@ import hashlib
 import io
 import re
 from pathlib import Path
+from zipfile import BadZipFile
 
 from roleradar.resumes.latex import latex_to_text
 from roleradar.resumes.markdown import markdown_to_text
 
 SUPPORTED_TYPES = {"pdf", "tex", "md", "txt"}
+SAMPLE_TYPES = SUPPORTED_TYPES | {"docx"}
 
 _LIGATURES = {
     "\ufb00": "ff",
@@ -28,13 +30,15 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def extract_text(filename: str, data: bytes) -> str:
+def extract_text(filename: str, data: bytes, allowed: set[str] = SUPPORTED_TYPES) -> str:
     """Return clean plain text for a .pdf/.tex/.md/.txt resume, preserving technical tokens."""
     file_type = Path(filename).suffix.lower().lstrip(".")
-    if file_type not in SUPPORTED_TYPES:
-        raise ValueError(f"unsupported resume type .{file_type}")
+    if file_type not in allowed:
+        raise ValueError(f"unsupported document type .{file_type}")
     if file_type == "pdf":
         text = _pdf_to_text(data)
+    elif file_type == "docx":
+        text = _docx_to_text(data)
     else:
         raw = decode_text(data)
         text = {"tex": latex_to_text, "md": markdown_to_text}.get(file_type, lambda s: s)(raw)
@@ -71,6 +75,17 @@ def _pdf_to_text(data: bytes) -> str:
     if not text.strip():
         raise ValueError("PDF has no extractable text (scanned image?)")
     return text
+
+
+def _docx_to_text(data: bytes) -> str:
+    from docx import Document
+    from docx.opc.exceptions import PackageNotFoundError
+
+    try:
+        paragraphs = [p.text.strip() for p in Document(io.BytesIO(data)).paragraphs]
+    except (PackageNotFoundError, BadZipFile, KeyError) as e:
+        raise ValueError(f"unreadable DOCX: {e}") from e
+    return "\n\n".join(p for p in paragraphs if p)
 
 
 def _page_text(page) -> str:

@@ -20,6 +20,8 @@ dependencies = [
   "opentelemetry-api<1.46",
   "pywebpush>=2.0",
   "mcp>=2.3",
+  "python-docx>=1.1",
+  "fpdf2>=2.8",
 ]
 
 [dependency-groups]

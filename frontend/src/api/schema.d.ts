@@ -127,6 +127,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/resumes/{resume_id}/cover-letter-sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Upload Cover Letter Sample */
+        put: operations["upload_cover_letter_sample_api_resumes__resume_id__cover_letter_sample_put"];
+        post?: never;
+        /** Clear Cover Letter Sample */
+        delete: operations["clear_cover_letter_sample_api_resumes__resume_id__cover_letter_sample_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/resumes/from-url": {
         parameters: {
             query?: never;
@@ -309,6 +327,42 @@ export interface paths {
         put?: never;
         /** Build Focus */
         post: operations["build_focus_api_resumes__resume_id__jobs__job_id__prep_focus_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/resumes/{resume_id}/jobs/{job_id}/cover-letter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Letter */
+        get: operations["read_letter_api_resumes__resume_id__jobs__job_id__cover_letter_get"];
+        /** Save Edit */
+        put: operations["save_edit_api_resumes__resume_id__jobs__job_id__cover_letter_put"];
+        /** Write Letter */
+        post: operations["write_letter_api_resumes__resume_id__jobs__job_id__cover_letter_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/resumes/{resume_id}/jobs/{job_id}/cover-letter/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download */
+        get: operations["download_api_resumes__resume_id__jobs__job_id__cover_letter_download_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -691,6 +745,14 @@ export interface components {
              */
             file: string;
         };
+        /** Body_upload_cover_letter_sample_api_resumes__resume_id__cover_letter_sample_put */
+        Body_upload_cover_letter_sample_api_resumes__resume_id__cover_letter_sample_put: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
         /** Body_upload_resume_api_resumes_post */
         Body_upload_resume_api_resumes_post: {
             /**
@@ -802,6 +864,54 @@ export interface components {
             latency_ms?: number | null;
             /** Model Available */
             model_available?: boolean | null;
+        };
+        /** CoverLetterEdit */
+        CoverLetterEdit: {
+            /** Body */
+            body: string;
+        };
+        /** CoverLetterOut */
+        CoverLetterOut: {
+            /** Id */
+            id: number;
+            /** Job Id */
+            job_id: number;
+            /** Resume Id */
+            resume_id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "ready" | "failed";
+            /** Error */
+            error: string | null;
+            /** Body */
+            body: string;
+            /** Edited */
+            edited: boolean;
+            /** Instructions */
+            instructions: string | null;
+            /** Provider */
+            provider: string | null;
+            /** Model */
+            model: string | null;
+            /** Stale */
+            stale: boolean;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** CoverLetterRequest */
+        CoverLetterRequest: {
+            /** Instructions */
+            instructions?: string | null;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1296,6 +1406,18 @@ export interface components {
              */
             stale_ranking_count: number;
             /**
+             * Has Cover Letter Sample
+             * @default false
+             */
+            has_cover_letter_sample: boolean;
+            /** Cover Letter Sample Filename */
+            cover_letter_sample_filename?: string | null;
+            /**
+             * Cover Letter Sample Preview
+             * @default
+             */
+            cover_letter_sample_preview: string;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1329,6 +1451,8 @@ export interface components {
             standing_context?: string | null;
             /** Active */
             active?: boolean | null;
+            /** Cover Letter Sample */
+            cover_letter_sample?: string | null;
         };
         /** SyncRequest */
         SyncRequest: {
@@ -1704,6 +1828,72 @@ export interface operations {
                 "multipart/form-data": components["schemas"]["Body_replace_resume_file_api_resumes__resume_id__file_put"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_cover_letter_sample_api_resumes__resume_id__cover_letter_sample_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_cover_letter_sample_api_resumes__resume_id__cover_letter_sample_put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_cover_letter_sample_api_resumes__resume_id__cover_letter_sample_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -2118,6 +2308,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrepOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_letter_api_resumes__resume_id__jobs__job_id__cover_letter_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverLetterOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_edit_api_resumes__resume_id__jobs__job_id__cover_letter_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoverLetterEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverLetterOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_letter_api_resumes__resume_id__jobs__job_id__cover_letter_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CoverLetterRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverLetterOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_api_resumes__resume_id__jobs__job_id__cover_letter_download_get: {
+        parameters: {
+            query?: {
+                format?: "docx" | "pdf";
+            };
+            header?: never;
+            path: {
+                resume_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

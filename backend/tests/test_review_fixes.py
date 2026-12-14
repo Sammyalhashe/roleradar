@@ -326,7 +326,7 @@ async def test_oversized_upload_rejected_without_reading_everything():
 async def test_text_extraction_runs_off_the_event_loop(monkeypatch):
     threads: list[threading.Thread] = []
 
-    def fake_extract(filename, data):
+    def fake_extract(filename, data, *_):
         threads.append(threading.current_thread())
         return "text"
 
