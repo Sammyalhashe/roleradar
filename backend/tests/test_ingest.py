@@ -153,6 +153,13 @@ def nyc_only(settings) -> AppSettingsOut:
         ("", {}, True),
         ("London, UK", {}, False),
         ("Singapore", {}, False),
+        ("United States", {}, True),
+        ("North America", {}, True),
+        ("USA", {}, True),
+        ("Canada", {}, True),
+        ("US / Canada", {}, True),
+        ("San Francisco, CA, United States", {}, False),
+        ("United Kingdom", {}, False),
     ],
 )
 def test_prefilter_target_locations(nyc_only, location, overrides, passes):
