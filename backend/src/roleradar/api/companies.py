@@ -1,6 +1,7 @@
 import httpx
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from roleradar import ingest
 from roleradar.api.deps import Session
@@ -35,12 +36,16 @@ async def list_companies(session: Session) -> list[CompanyOut]:
     return await _out(session, list(rows))
 
 
-@router.post("", response_model=CompanyOut, status_code=201)
-async def create_company(session: Session, body: CompanyCreate) -> CompanyOut:
+async def add_company(session: AsyncSession, body: CompanyCreate) -> Company:
     company = Company(**body.model_dump(), verify_status=VerifyStatus.unverified)
     session.add(company)
     await session.commit()
-    return (await _out(session, [company]))[0]
+    return company
+
+
+@router.post("", response_model=CompanyOut, status_code=201)
+async def create_company(session: Session, body: CompanyCreate) -> CompanyOut:
+    return (await _out(session, [await add_company(session, body)]))[0]
 
 
 @router.patch("/{company_id}", response_model=CompanyOut)

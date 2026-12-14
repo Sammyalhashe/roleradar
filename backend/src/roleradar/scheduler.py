@@ -7,6 +7,7 @@ from roleradar.config import get_settings
 from roleradar.tls import use_system_trust_store
 
 log = logging.getLogger("roleradar.scheduler")
+SCRAPE_ONLY = {"scrape": True, "discover": False, "rank": False}
 
 
 async def _interval_minutes(client: httpx.AsyncClient) -> int:
@@ -17,6 +18,15 @@ async def _interval_minutes(client: httpx.AsyncClient) -> int:
     except httpx.HTTPError as e:
         log.warning("settings unavailable: %s", e)
         return 0
+
+
+async def trigger_sync(client: httpx.AsyncClient) -> None:
+    resp = await client.post("/api/sync", json={})
+    log.info("scheduled sync -> %s", resp.status_code)
+    if resp.status_code == 402:
+        log.warning("scheduled sync refused (%s); retrying scrape-only", resp.text[:200])
+        resp = await client.post("/api/sync", json=SCRAPE_ONLY)
+        log.info("scrape-only sync -> %s", resp.status_code)
 
 
 async def main() -> None:
@@ -31,8 +41,7 @@ async def main() -> None:
                 continue
             await asyncio.sleep(minutes * 60)
             try:
-                resp = await client.post("/api/sync", json={})
-                log.info("scheduled sync -> %s", resp.status_code)
+                await trigger_sync(client)
             except httpx.HTTPError as e:
                 log.warning("scheduled sync failed: %s", e)
 

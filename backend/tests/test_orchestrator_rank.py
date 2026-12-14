@@ -414,3 +414,38 @@ def test_usage_line_formats_counts_compactly():
     assert orchestrator.usage_line(plain) == "AI usage: 1 call, 999 input / 12 output tokens"
     mixed = {"calls": 1, "web_search_calls": 0, "input_tokens": 999, "output_tokens": 12_300}
     assert orchestrator.usage_line(mixed) == "AI usage: 1 call, 1.0k input / 12.3k output tokens"
+
+
+class FlakyProvider(RecordingProvider):
+    async def complete_json(self, system, user, json_schema):
+        if "Title: broken" in user:
+            raise ValueError("model said " + "x" * 400)
+        return await super().complete_json(system, user, json_schema)
+
+
+async def test_rank_failures_are_recorded_with_job_context(engine, monkeypatch):
+    resume = await add_resume("A")
+    await add_job("fine")
+    broken = await add_job("broken", company_name="Globex")
+
+    run = await run_sync(monkeypatch, FlakyProvider(), rank=True)
+
+    [failure] = run.stats["rank_failures"]
+    assert failure["resume_id"] == resume.id and failure["job_id"] == broken.id
+    assert failure["company"] == "Globex" and failure["title"] == "broken"
+    assert failure["error"].startswith("RankingError: ValueError: model said")
+    assert len(failure["error"]) == 200
+    assert run.stats["rank_errors"] == 1
+
+
+async def test_rank_failure_list_is_capped_per_run(engine, monkeypatch):
+    monkeypatch.setattr(orchestrator, "MAX_RANK_FAILURES", 2)
+    monkeypatch.setattr(orchestrator.ranking, "MAX_CONSECUTIVE_FAILURES", 100)
+    await add_resume("A")
+    for n in range(4):
+        await add_job(f"broken {n}")
+
+    run = await run_sync(monkeypatch, FlakyProvider(), rank=True)
+
+    assert run.stats["rank_errors"] == 4
+    assert len(run.stats["rank_failures"]) == 2

@@ -659,6 +659,11 @@ export interface components {
              * @default 80
              */
             notify_min_fit: number | null;
+            /**
+             * Min Credit Usd
+             * @default 0.5
+             */
+            min_credit_usd: number;
         };
         /** AppStatus */
         AppStatus: {

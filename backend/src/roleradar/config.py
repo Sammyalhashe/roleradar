@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     claude_bin: str | None = None
     codex_bin: str | None = None
     allowed_hosts: str = "*"
+    # When set, /mcp requires "Authorization: Bearer <token>".
+    mcp_token: str | None = None
     # host:port pairs resume URLs may fetch even though they resolve to private addresses
     fetch_allowed_hosts: str = ""
     sync_interval_minutes: int = 0

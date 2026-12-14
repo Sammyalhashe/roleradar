@@ -88,25 +88,19 @@ def _comp_key(row: JobRow) -> float:
     return (row.salary_max or row.salary_min or 0) / 1_000_000
 
 
-@router.get("/resumes/{resume_id}/jobs", response_model=JobList)
-async def list_jobs_for_resume(
-    session: Session,
-    resume_id: int,
+def filter_and_sort(
+    rows: list[JobRow],
+    *,
     sort: JobSort = "fit",
-    status: list[JobStatusValue] = Query(default=[]),
-    work_mode: list[WorkMode] = Query(default=[]),
-    category: list[str] = Query(default=[]),
+    status: list[JobStatusValue] = (),
+    work_mode: list[WorkMode] = (),
+    category: list[str] = (),
     min_score: int | None = None,
     q: str | None = None,
     include_excluded: bool = False,
-    location_scope: Literal["any", "nyc_or_remote", "nyc", "remote"] = "any",
+    location_scope: str = "any",
     ranked_only: bool = False,
-    limit: int = Query(default=500, le=5000),
-    offset: int = 0,
-) -> JobList:
-    resume = await get_resume_or_404(session, resume_id)
-    rows = [_to_row(*t) for t in await _rows_for_resume(session, resume)]
-
+) -> list[JobRow]:
     def keep(r: JobRow) -> bool:
         if not include_excluded and not (r.prefilter_passed or r.prefilter_override):
             return False
@@ -128,14 +122,47 @@ async def list_jobs_for_resume(
                 return False
         return True
 
-    rows = [r for r in rows if keep(r)]
+    kept = [r for r in rows if keep(r)]
     sort_keys = {
         "fit": lambda r: (r.ranking is not None, r.ranking.fit_score if r.ranking else -1),
         "comp": lambda r: (_comp_key(r), r.ranking.fit_score if r.ranking else -1),
         "posted": lambda r: (r.posted_at or r.first_seen_at).timestamp(),
         "company": lambda r: r.company_name.lower(),
     }
-    rows.sort(key=sort_keys[sort], reverse=sort != "company")
+    kept.sort(key=sort_keys[sort], reverse=sort != "company")
+    return kept
+
+
+@router.get("/resumes/{resume_id}/jobs", response_model=JobList)
+async def list_jobs_for_resume(
+    session: Session,
+    resume_id: int,
+    sort: JobSort = "fit",
+    status: list[JobStatusValue] = Query(default=[]),
+    work_mode: list[WorkMode] = Query(default=[]),
+    category: list[str] = Query(default=[]),
+    min_score: int | None = None,
+    q: str | None = None,
+    include_excluded: bool = False,
+    location_scope: Literal["any", "nyc_or_remote", "nyc", "remote"] = "any",
+    ranked_only: bool = False,
+    limit: int = Query(default=500, le=5000),
+    offset: int = 0,
+) -> JobList:
+    resume = await get_resume_or_404(session, resume_id)
+    rows = [_to_row(*t) for t in await _rows_for_resume(session, resume)]
+    rows = filter_and_sort(
+        rows,
+        sort=sort,
+        status=status,
+        work_mode=work_mode,
+        category=category,
+        min_score=min_score,
+        q=q,
+        include_excluded=include_excluded,
+        location_scope=location_scope,
+        ranked_only=ranked_only,
+    )
     return JobList(resume_id=resume_id, total=len(rows), items=rows[offset : offset + limit])
 
 
@@ -151,17 +178,23 @@ async def get_job_for_resume(session: Session, resume_id: int, job_id: int) -> J
     return await _detail(session, await get_resume_or_404(session, resume_id), job_id)
 
 
+async def set_status(
+    session: AsyncSession, resume_id: int, job_id: int, status: JobStatusValue, note: str | None = None
+) -> None:
+    row = await session.get(JobStatus, (resume_id, job_id))
+    if row is None:
+        session.add(JobStatus(resume_id=resume_id, job_id=job_id, status=status, note=note))
+    else:
+        row.status, row.note = status, note
+    await session.commit()
+
+
 @router.put("/resumes/{resume_id}/jobs/{job_id}/status", response_model=JobDetail)
 async def set_job_status(session: Session, resume_id: int, job_id: int, body: JobStatusUpdate) -> JobDetail:
     resume = await get_resume_or_404(session, resume_id)
     if await session.get(Job, job_id) is None:
         raise HTTPException(404, "Job not found")
-    row = await session.get(JobStatus, (resume_id, job_id))
-    if row is None:
-        session.add(JobStatus(resume_id=resume_id, job_id=job_id, status=body.status))
-    else:
-        row.status = body.status
-    await session.commit()
+    await set_status(session, resume_id, job_id, body.status)
     return await _detail(session, resume, job_id)
 
 

@@ -7,7 +7,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from roleradar import db, secrets_store
+from roleradar import db, mcp_server, secrets_store
 from roleradar.api import companies, jobs, prep, providers, resumes, sync, system
 from roleradar.api import push as push_api
 from roleradar.config import get_settings
@@ -25,13 +25,13 @@ def configure_logging() -> None:
     logger.setLevel(get_settings().log_level.upper())
     logger.propagate = False
     if not logger.handlers:
-        handler = logging.StreamHandler()
+        handler = mcp_server.BufferedStreamHandler()
         handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
         logger.addHandler(handler)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     configure_logging()
     use_system_trust_store()
     db.init_engine()
@@ -40,7 +40,8 @@ async def lifespan(_app: FastAPI):
     await orchestrator.recover_interrupted()
     await prep_runner.recover_interrupted()
     await orchestrator.on_startup()
-    yield
+    async with app.state.mcp_session_manager.run():
+        yield
 
 
 def create_app(frontend_dist: Path | None = None) -> FastAPI:
@@ -48,6 +49,7 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=get_settings().allowed_host_list)
     for module in (system, resumes, jobs, prep, companies, providers, sync, push_api):
         app.include_router(module.router)
+    mcp_server.mount(app)
 
     dist = frontend_dist or Path(__import__("os").environ.get("ROLERADAR_FRONTEND_DIST", FRONTEND_DIST))
     if (dist / "index.html").exists():

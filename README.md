@@ -40,6 +40,7 @@ For the design, data model and internals, see [README.org](README.org).
 - [Interview prep](#interview-prep)
 - [Phone app (PWA) and notifications](#phone-app-pwa-and-notifications)
 - [Adding target companies](#adding-target-companies)
+- [MCP server](#mcp-server)
 - [Deployment](#deployment)
 - [Backups](#backups)
 - [Debugging](#debugging)
@@ -138,6 +139,7 @@ directory. Every variable is optional.
 | `ROLERADAR_CLAUDE_BIN`            | unset                            | Binary name or path for the `claude` CLI. Unset means look up `claude` on `PATH`. |
 | `ROLERADAR_CODEX_BIN`             | unset                            | Binary name or path for the `codex` CLI. Unset means look up `codex` on `PATH`. |
 | `ROLERADAR_ALLOWED_HOSTS`         | `*`                              | Comma-separated `Host` header values the API accepts. Any other host gets `400`. See [Restrict allowed hosts](#restrict-allowed-hosts). |
+| `ROLERADAR_MCP_TOKEN`             | unset                            | When set, `/mcp` requires `Authorization: Bearer <token>` and answers `401` otherwise. See [MCP server](#mcp-server). |
 | `ROLERADAR_FETCH_ALLOWED_HOSTS`   | empty                            | Comma-separated `host:port` pairs that resume URLs may fetch even though they resolve to private addresses, e.g. `cv.lan:443`. Everything else must be public. |
 | `ROLERADAR_VAPID_SUBJECT`         | `https://github.com`             | Contact the push services see with each notification: a `mailto:` address or an `https://` URL with no path. Set `mailto:you@example.com` for a real contact. |
 | `ROLERADAR_LOG_LEVEL`             | `INFO`                           | Level of the `roleradar` logger (`DEBUG`, `INFO`, `WARNING`, `ERROR`). See [Debugging](#debugging). |
@@ -171,6 +173,7 @@ Settings stored in the database and edited under **AI Settings**:
 | Comp baseline (USD)            | Your current all-cash comp. The ranking prompt compares each job against it. Changing it re-ranks on the next sync. |
 | Sync interval (minutes)        | Scheduler interval. `0` disables scheduled syncs. |
 | Max jobs ranked per sync       | Upper bound per resume per sync. Default `200`. See [How jobs are picked for ranking](#how-jobs-are-picked-for-ranking). |
+| Minimum AI credit (USD)        | A sync that ranks or discovers is refused when the provider balance is below this. Default `0.50`. See [Costs](#costs). |
 | Title prefilter                | Excludes titles that match the exclude patterns (interns, recruiters, sales and so on). |
 | Require engineering role       | Excludes titles that do not look like engineering roles. |
 | AI company discovery           | Turns the discovery phase on or off. |
@@ -396,6 +399,18 @@ AI usage: 412 calls (3 with web search), 3.1M input / 0.4M output tokens
 The token counts are what the provider reported. There is no price table, because prices change per
 model. A call counts as "with web search" when it was sent with search switched on.
 
+Before a sync that ranks or discovers, RoleRadar checks the active provider's credit and refuses to start
+when it is short. The UI button, the scheduler and the API all go through this check, and `POST /api/sync`
+answers `402` with the reason, for example `Venice balance is $0.12, below the $0.50 minimum. Add credits or
+run a scrape-only sync.` Scrape-only syncs skip the check, and the scheduler retries a refused sync as
+scrape-only. The minimum is **Minimum AI credit (USD)** in AI Settings.
+
+| Provider | How the check works |
+|----------|---------------------|
+| `openrouter` | `GET /credits`: total credits minus usage. |
+| `venice` | `GET /api_keys/rate_limits`, reading `data.balances.USD`. Any other response shape falls back to the connection probe. |
+| `anthropic`, `openai`, `local`, CLIs | The Test Connection probe: a rejected key or no credit refuses, but no balance is known. |
+
 If the provider rejects the key, reports no credit (HTTP 401, 402 or 403) or fails 10 calls in a row,
 the sync stops starting new calls and ends as `failed`. HTTP 429 responses are retried up to three times
 after the wait the provider asks for.
@@ -603,6 +618,47 @@ sync applies them:
 Only `greenhouse`, `ashby`, `lever` and `custom` boards are applied. Run **Verify all** afterwards to
 confirm them. Discovery also adds up to 15 roles per resume that have a real posting URL, with source
 `ai_discovery`. Turn the phase off with **AI company discovery** in AI Settings.
+
+## MCP server
+
+RoleRadar serves an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp` (streamable HTTP, stateless)
+from inside the app, so Claude sessions can query and manage it. It runs in the API process because the
+running sync lives in memory.
+
+| Tool | What it does |
+|------|--------------|
+| `sync_status`, `sync_log`, `ranking_failures` | Latest run with AI usage, the run log plus recent app warnings and errors, and the jobs that failed to rank. |
+| `list_resumes`, `list_providers`, `list_watchlists` | Resumes, providers (API keys masked) and watchlist companies by category. |
+| `job_detail`, `top_matches`, `get_matches_based_on_criteria` | One job, the best ranked jobs, and a filtered search (fit, verdict, work mode, location, company, recency, status). |
+| `dismiss_job`, `set_job_status` | Dismiss a job for one or all resumes, or set any status. Reversible. |
+| `add_job`, `add_to_watchlist` | Add a job from a URL with JSON-LD or from fields, and add a company and verify its board. |
+| `start_sync`, `cancel_sync` | Start a sync, which runs the [credit check](#costs) unless `force=true`, and cancel the running one. |
+
+Every `resume` argument takes an id or a label. Long text is truncated unless `full=true`.
+`add_job` with `rank_now`, and `start_sync` with `rank` or `discover`, spend AI credit.
+
+Every write is logged:
+
+```text
+INFO roleradar.mcp: write tool=dismiss_job args={'job_id': 7, 'reason': 'stale posting'} result={"job_id":7,...}
+```
+
+Set up access:
+
+1. Put the app behind Cloudflare Access and create a service token. Add a Service Auth policy for it on the
+   RoleRadar application.
+2. Set `ROLERADAR_MCP_TOKEN` to a long random value. With it set, `/mcp` also requires the bearer token, so
+   the write tools stay protected if Access is ever misconfigured.
+3. Add the server to Claude Code:
+
+   ```sh
+   claude mcp add --transport http roleradar https://roleradar.salh.xyz/mcp \
+     --header "CF-Access-Client-Id: ..." --header "CF-Access-Client-Secret: ..." \
+     --header "Authorization: Bearer ..."
+   ```
+
+Without `ROLERADAR_MCP_TOKEN` the endpoint is open to anything that can reach the app. The endpoint
+honours `ROLERADAR_ALLOWED_HOSTS`.
 
 ## Deployment
 

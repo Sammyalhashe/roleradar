@@ -51,6 +51,7 @@
               playwright
               opentelemetry-api
               pywebpush
+              mcp
             ] ++ pythonPackages.uvicorn.optional-dependencies.standard
               ++ pythonPackages.sqlalchemy.optional-dependencies.asyncio;
             pythonRelaxDeps = true;

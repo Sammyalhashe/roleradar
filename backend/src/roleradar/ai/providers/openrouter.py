@@ -2,8 +2,9 @@ from typing import Any
 
 import httpx
 
+from roleradar.ai.providers.base import CreditStatus
 from roleradar.ai.providers.common import failed_test, get_status
-from roleradar.ai.providers.openai_compat import OpenAICompatProvider
+from roleradar.ai.providers.openai_compat import OpenAICompatProvider, number_at
 from roleradar.schemas import ConnectionTestResult
 
 ONLINE_SUFFIX = ":online"
@@ -34,6 +35,13 @@ class OpenRouterProvider(OpenAICompatProvider):
         if web_search and self._web_mode == "plugin":
             return {"plugins": [{"id": "web"}]}
         return {}
+
+    async def check_credits(self) -> CreditStatus:
+        def remaining(body: Any) -> float | None:
+            credits, usage = (number_at(body, "data", name) for name in ("total_credits", "total_usage"))
+            return None if credits is None or usage is None else credits - usage
+
+        return await self._balance_or_probe("/credits", remaining)
 
     async def test_connection(self) -> ConnectionTestResult:
         """/models is public on OpenRouter, so the key is checked separately via /key."""

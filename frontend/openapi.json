@@ -2000,6 +2000,12 @@
             ],
             "title": "Notify Min Fit",
             "default": 80
+          },
+          "min_credit_usd": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Min Credit Usd",
+            "default": 0.5
           }
         },
         "type": "object",

@@ -19,6 +19,7 @@ dependencies = [
   "truststore>=0.10.5",
   "opentelemetry-api<1.46",
   "pywebpush>=2.0",
+  "mcp>=2.3",
 ]
 
 [dependency-groups]

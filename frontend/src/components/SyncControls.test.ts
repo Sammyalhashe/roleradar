@@ -68,6 +68,24 @@ describe('sync controls', () => {
     expect(await screen.findByTestId('rerank-error')).toHaveTextContent('Sync run 7 is already in progress')
   })
 
+  const creditRefusal = 'Venice balance is $0.12, below the $0.50 minimum. Add credits or run a scrape-only sync.'
+
+  it('shows the credit refusal (402) next to Re-rank', async () => {
+    startSyncResponse = new Response(JSON.stringify({ detail: creditRefusal }), { status: 402 })
+    render(App)
+    await userEvent.click(await screen.findByRole('button', { name: 'Re-rank' }))
+
+    expect(await screen.findByTestId('rerank-error')).toHaveTextContent(creditRefusal)
+  })
+
+  it('shows the credit refusal (402) next to the sync button', async () => {
+    startSyncResponse = new Response(JSON.stringify({ detail: creditRefusal }), { status: 402 })
+    render(App)
+    await userEvent.click(await screen.findByTestId('sync-btn'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(creditRefusal)
+  })
+
   it('offers Cancel without opening the log while a sync runs, and not otherwise', async () => {
     latest = baseRun
     render(App)

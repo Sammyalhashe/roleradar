@@ -325,6 +325,7 @@ class AppSettingsOut(BaseModel):
     discovery_interval_hours: int = Field(default=24, ge=0)
     max_rank_per_sync: int = 200
     notify_min_fit: int | None = Field(default=80, ge=0, le=100)
+    min_credit_usd: float = Field(default=0.5, ge=0)
 
 
 class PushKeyOut(BaseModel):

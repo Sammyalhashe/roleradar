@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from roleradar.api.deps import Session
 from roleradar.models import SyncRun
@@ -15,12 +16,18 @@ async def start_sync(body: SyncRequest) -> SyncRunOut:
         run = await orchestrator.start(body)
     except orchestrator.SyncAlreadyRunning as e:
         raise HTTPException(409, str(e)) from e
+    except orchestrator.InsufficientCredits as e:
+        raise HTTPException(402, str(e)) from e
     return SyncRunOut.model_validate(run)
+
+
+async def latest_run(session: AsyncSession) -> SyncRun | None:
+    return (await session.execute(select(SyncRun).order_by(SyncRun.id.desc()).limit(1))).scalars().first()
 
 
 @router.get("/latest", response_model=SyncRunOut | None)
 async def latest(session: Session) -> SyncRunOut | None:
-    run = (await session.execute(select(SyncRun).order_by(SyncRun.id.desc()).limit(1))).scalars().first()
+    run = await latest_run(session)
     return SyncRunOut.model_validate(run) if run else None
 
 

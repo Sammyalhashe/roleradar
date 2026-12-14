@@ -1,14 +1,17 @@
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 
-from roleradar.ai.providers.base import AgentResult, Tool
+from roleradar.ai.providers.base import AgentResult, CreditStatus, Tool
 from roleradar.ai.providers.common import (
     BaseProvider,
     Message,
     ProviderError,
+    ProviderFatalError,
     ProviderHTTPError,
     call_tool,
+    check_response,
     failed_test,
     get_status,
     post_json,
@@ -108,6 +111,24 @@ class OpenAICompatProvider(BaseProvider):
                     messages.append({"role": "tool", "tool_call_id": call.get("id"), "content": result})
         raise ProviderError(f"agent did not produce a final answer within {max_steps} steps")
 
+    async def _balance_or_probe(self, path: str, read_balance: Callable[[Any], float | None]) -> CreditStatus:
+        """Ask the provider's balance endpoint; any answer we cannot read defers to the connection probe."""
+        try:
+            async with self._client() as client:
+                body = check_response(
+                    await client.get(f"{self.base_url}{path}", headers=self._headers()), self.provider_label
+                )
+        except ProviderFatalError as e:
+            return CreditStatus(ok=False, balance_usd=None, detail=str(e))
+        except (httpx.HTTPError, ProviderError):
+            return await super().check_credits()
+        balance = read_balance(body)
+        if balance is None:
+            return await super().check_credits()
+        return CreditStatus(
+            ok=True, balance_usd=balance, detail=f"{self.provider_label} balance ${balance:.2f}"
+        )
+
     async def test_connection(self) -> ConnectionTestResult:
         try:
             async with self._client() as client:
@@ -126,6 +147,13 @@ class OpenAICompatProvider(BaseProvider):
         return ConnectionTestResult(
             ok=True, message=f"Connected; model '{self.config.model}' is available", model_available=True
         )
+
+
+def number_at(body: Any, *path: str) -> float | None:
+    """A real number found by walking dicts along `path`; strings and booleans do not count."""
+    for key in path:
+        body = body.get(key) if isinstance(body, dict) else None
+    return float(body) if isinstance(body, int | float) and not isinstance(body, bool) else None
 
 
 def _first_message(data: dict[str, Any]) -> dict[str, Any]:

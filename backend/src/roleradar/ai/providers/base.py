@@ -19,6 +19,13 @@ class ProviderConfig:
 
 
 @dataclass
+class CreditStatus:
+    ok: bool
+    balance_usd: float | None
+    detail: str
+
+
+@dataclass
 class Tool:
     name: str
     description: str
@@ -47,6 +54,11 @@ class LLMProvider(ABC):
 
     @abstractmethod
     async def test_connection(self) -> ConnectionTestResult: ...
+
+    async def check_credits(self) -> CreditStatus:
+        """Without a balance endpoint, a bad key or no credit shows up as a failed connection test."""
+        result = await self.test_connection()
+        return CreditStatus(ok=result.ok, balance_usd=None, detail=result.message)
 
     @abstractmethod
     async def complete_json(

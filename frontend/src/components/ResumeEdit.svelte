@@ -56,8 +56,10 @@
   }))
 
   function rerank() {
-    startSync.mutate({ scrape: false, discover: false, rank: true, resume_ids: [resume.id] })
-    ui.closeModal()
+    startSync.mutate(
+      { scrape: false, discover: false, rank: true, resume_ids: [resume.id] },
+      { onSuccess: () => ui.closeModal() },
+    )
   }
 </script>
 
@@ -66,7 +68,12 @@
     {#if (resume.stale_ranking_count ?? 0) > 0}
       <div class="flex items-center justify-between rounded border border-amber-400 bg-amber-50 p-2 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
         <span>Rankings stale ({resume.stale_ranking_count})</span>
-        <button class="btn-primary" onclick={rerank}>Re-rank</button>
+        <span class="flex items-center gap-2">
+          {#if startSync.error}
+            <span class="text-xs text-red-600 dark:text-red-400" role="alert" data-testid="edit-rerank-error">{startSync.error.message}</span>
+          {/if}
+          <button class="btn-primary" disabled={startSync.isPending} onclick={rerank}>Re-rank</button>
+        </span>
       </div>
     {/if}
 

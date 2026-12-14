@@ -35,6 +35,8 @@ log = logging.getLogger(__name__)
 SCRAPE_CONCURRENCY = 6
 LOG_TAIL = 200
 RANK_ROUND = 25
+MAX_RANK_FAILURES = 200
+MAX_RANK_ERROR_CHARS = 200
 MIN_DESCRIPTION_CHARS = 200
 AI_DISCOVERED_CATEGORY = "AI Discovered"
 SEEDED_KEY = "watchlist_seeded"
@@ -47,6 +49,10 @@ _start_lock = asyncio.Lock()
 
 class SyncAlreadyRunning(Exception):
     pass
+
+
+class InsufficientCredits(Exception):
+    """The active AI provider has no usable credit; the message says what to do about it."""
 
 
 class SyncAborted(Exception):
@@ -82,6 +88,19 @@ class _Progress:
         self.fields.update(fields)
         await self._flush()
 
+    def note_rank_failure(self, resume_id: int, job: Job, error: str | None) -> None:
+        failures = self.stats.setdefault("rank_failures", [])
+        if len(failures) < MAX_RANK_FAILURES:
+            failures.append(
+                {
+                    "resume_id": resume_id,
+                    "job_id": job.id,
+                    "company": job.company_name,
+                    "title": job.title,
+                    "error": (error or "")[:MAX_RANK_ERROR_CHARS],
+                }
+            )
+
     async def bump_stats(self, **deltas: int) -> None:
         for k, v in deltas.items():
             self.stats[k] = self.stats.get(k, 0) + v
@@ -109,11 +128,33 @@ def is_running() -> bool:
     return _current is not None and not _current[1].done()
 
 
-async def start(request: SyncRequest) -> SyncRun:
+async def _require_credit() -> None:
+    async with db.sessionmaker()() as session:
+        row = await active_provider_row(session)
+        minimum = (await load_app_settings(session)).min_credit_usd
+    if row is None:
+        return
+    try:
+        status = await build_provider(provider_config(row)).check_credits()
+    except Exception:
+        log.warning("credit check for provider %r failed; starting the sync anyway", row.name, exc_info=True)
+        return
+    if not status.ok:
+        raise InsufficientCredits(f"{row.name}: {status.detail}. Fix the provider or run a scrape-only sync.")
+    if status.balance_usd is not None and status.balance_usd < minimum:
+        raise InsufficientCredits(
+            f"{row.name} balance is ${status.balance_usd:.2f}, below the ${minimum:.2f} minimum. "
+            "Add credits or run a scrape-only sync."
+        )
+
+
+async def start(request: SyncRequest, force: bool = False) -> SyncRun:
     global _current
     async with _start_lock:
         if is_running():
             raise SyncAlreadyRunning(f"Sync run {_current[0]} is already in progress")
+        if not force and (request.rank or request.discover):
+            await _require_credit()
         async with db.sessionmaker()() as session:
             run = SyncRun(options=request.model_dump(), status="running", phase="queued", stats={}, log=[])
             session.add(run)
@@ -532,9 +573,13 @@ async def _rank(progress, provider: LLMProvider, provider_type, model, resumes, 
             if not batch:
                 continue
 
-            async def on_progress(ok: bool, job: Job, error: str | None = None, _label=resume.label) -> None:
+            async def on_progress(
+                ok: bool, job: Job, error: str | None = None, _label=resume.label, _resume_id=resume.id
+            ) -> None:
                 nonlocal done
                 done += 1
+                if not ok:
+                    progress.note_rank_failure(_resume_id, job, error)
                 await progress.bump_stats(**({"ranked": 1} if ok else {"rank_errors": 1}))
                 await progress.update(None if ok else f"[{_label}] {job.title}: {error}", progress_done=done)
 
