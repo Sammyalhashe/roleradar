@@ -244,6 +244,7 @@ class ProviderTypeInfo(BaseModel):
     type: ProviderType
     display_name: str
     default_base_url: str | None
+    default_model: str | None = None
     requires_api_key: bool
     supports_web_search: bool
     available: bool

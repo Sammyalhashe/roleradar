@@ -534,6 +534,15 @@ def test_build_provider_types_and_defaults():
     assert infos["anthropic"].default_base_url == "https://api.anthropic.com/v1"
     assert infos["openai"].default_base_url == "https://api.openai.com/v1"
     assert infos["venice"].default_base_url == "https://api.venice.ai/api/v1"
+    assert {t: i.default_model for t, i in infos.items()} == {
+        "local": None,
+        "openrouter": "anthropic/claude-sonnet-5.5",
+        "anthropic": "claude-sonnet-5-5",
+        "openai": "gpt-6.2-sol",
+        "venice": "claude-sonnet-5-5",
+        "claude_cli": None,
+        "codex_cli": None,
+    }
     assert infos["local"].requires_api_key is False and infos["local"].supports_web_search is False
     assert all(infos[t].available for t in ("local", "openrouter", "anthropic", "openai", "venice"))
     with pytest.raises(ValueError):

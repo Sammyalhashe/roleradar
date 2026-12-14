@@ -1108,6 +1108,8 @@ export interface components {
             display_name: string;
             /** Default Base Url */
             default_base_url: string | null;
+            /** Default Model */
+            default_model?: string | null;
             /** Requires Api Key */
             requires_api_key: boolean;
             /** Supports Web Search */

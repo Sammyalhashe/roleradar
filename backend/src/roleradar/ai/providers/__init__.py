@@ -35,6 +35,13 @@ _DISPLAY = {
     ProviderType.codex_cli: ("Codex CLI (server-side)", None, False, True),
 }
 _CLI_SHORT_NAMES = {ProviderType.claude_cli: "claude", ProviderType.codex_cli: "codex"}
+# Prefilled in the provider form; each must support JSON schema output and tool calling.
+_DEFAULT_MODELS = {
+    ProviderType.openrouter: "anthropic/claude-sonnet-5.5",
+    ProviderType.anthropic: "claude-sonnet-5-5",
+    ProviderType.openai: "gpt-6.2-sol",
+    ProviderType.venice: "claude-sonnet-5-5",
+}
 
 
 def build_provider(config: ProviderConfig) -> LLMProvider:
@@ -56,6 +63,7 @@ def provider_type_infos(settings: Settings) -> list[ProviderTypeInfo]:
                 type=type_,
                 display_name=display,
                 default_base_url=base_url,
+                default_model=_DEFAULT_MODELS.get(type_),
                 requires_api_key=needs_key,
                 supports_web_search=web,
                 available=reason is None,

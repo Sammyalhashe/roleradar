@@ -3337,6 +3337,17 @@
             ],
             "title": "Default Base Url"
           },
+          "default_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Model"
+          },
           "requires_api_key": {
             "type": "boolean",
             "title": "Requires Api Key"

@@ -47,7 +47,10 @@ def job_titles(page: Page) -> list[str]:
 
 def configure_local_provider(page: Page, mock_url: str) -> None:
     page.get_by_test_id("onboarding-setup-btn").click()
+    page.get_by_test_id("provider-type").select_option("venice")
+    expect(page.get_by_test_id("provider-model")).to_have_value("claude-sonnet-5-5")
     page.get_by_test_id("provider-type").select_option("local")
+    expect(page.get_by_test_id("provider-model")).to_have_value("")
     page.get_by_test_id("provider-name").fill("E2E Mock")
     page.get_by_test_id("provider-base-url").fill(f"{mock_url}/v1")
     page.get_by_test_id("provider-model").fill(MODEL)

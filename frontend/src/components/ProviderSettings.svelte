@@ -43,7 +43,7 @@
       name: first?.display_name ?? '',
       base_url: first?.default_base_url ?? '',
       api_key: '',
-      model: '',
+      model: first?.default_model ?? '',
       web_search: false,
       timeout_s: 120,
       concurrency: 4,
@@ -90,6 +90,7 @@
     const previous = types.data?.find((info) => info.type === form!.type)
     const info = types.data?.find((entry) => entry.type === next)
     if (form.name === '' || form.name === previous?.display_name) form.name = info?.display_name ?? ''
+    if (form.model === '' || form.model === previous?.default_model) form.model = info?.default_model ?? ''
     form.type = next
     form.base_url = info?.default_base_url ?? ''
     form.extra = {}
