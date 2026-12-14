@@ -134,6 +134,7 @@ async def test_builtin_prefers_json_ld(client):
 @respx.mock
 async def test_builtin_falls_back_to_cards(client):
     respx.get("https://builtin.com/jobs").respond(text=load("builtin_cards.html"))
+    respx.get("https://builtin.com/job/staff-c-engineer/222").respond(404)
     company = ref("builtin", None, "https://builtin.com/jobs?search=c%2B%2B", "BuiltInNYC")
     postings = await get_connector("builtin").fetch(client, company)
     assert postings[0].title == "Staff C++ Engineer"
@@ -211,3 +212,40 @@ async def test_generic_playwright_disabled(client):
 def test_unknown_connector():
     with pytest.raises(ValueError):
         get_connector("workday")
+
+
+def _detail_page(description: str) -> str:
+    posting = {
+        "@context": "https://schema.org",
+        "@type": "JobPosting",
+        "title": "Staff C++ Engineer",
+        "description": description,
+        "hiringOrganization": {"@type": "Organization", "name": "Foo Systems"},
+    }
+    return f'<html><head><script type="application/ld+json">{json.dumps(posting)}</script></head></html>'
+
+
+@respx.mock
+async def test_builtin_fills_card_descriptions_from_detail_pages(client):
+    respx.get("https://builtin.com/jobs").respond(text=load("builtin_cards.html"))
+    respx.get("https://builtin.com/job/staff-c-engineer/222").respond(
+        text=_detail_page("&lt;p&gt;Own the matching engine.&lt;/p&gt;")
+    )
+    company = ref("builtin", None, "https://builtin.com/jobs?search=c%2B%2B", "BuiltInNYC")
+    postings = await get_connector("builtin").fetch(client, company)
+    assert postings[0].company_name == "Foo Systems"
+    assert postings[0].description == "<p>Own the matching engine.</p>"
+    assert postings[0].description_is_html
+
+
+@respx.mock
+async def test_builtin_detail_failure_keeps_the_card_posting(client, caplog):
+    respx.get("https://builtin.com/jobs").respond(text=load("builtin_cards.html"))
+    respx.get("https://builtin.com/job/staff-c-engineer/222").respond(404)
+    company = ref("builtin", None, "https://builtin.com/jobs?search=c%2B%2B", "BuiltInNYC")
+    with caplog.at_level("INFO", logger="roleradar.scrapers"):
+        postings = await get_connector("builtin").fetch(client, company)
+    assert [p.title for p in postings] == ["Staff C++ Engineer"]
+    assert postings[0].description == ""
+    assert "builtin detail page failed url=https://builtin.com/job/staff-c-engineer/222: 404" in caplog.text
+    assert "builtin BuiltInNYC: 1 cards, 0 descriptions fetched, 1 failed" in caplog.text

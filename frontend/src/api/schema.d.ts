@@ -1332,7 +1332,7 @@ export interface components {
              * Phase
              * @enum {string}
              */
-            phase: "queued" | "scraping" | "filtering" | "discovering" | "ranking" | "done";
+            phase: "queued" | "resumes" | "scraping" | "filtering" | "discovering" | "ranking" | "done";
             /** Progress Done */
             progress_done: number;
             /** Progress Total */

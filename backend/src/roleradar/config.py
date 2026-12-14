@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     # host:port pairs resume URLs may fetch even though they resolve to private addresses
     fetch_allowed_hosts: str = ""
     sync_interval_minutes: int = 0
+    log_level: str = "INFO"
     api_base_for_scheduler: str = "http://127.0.0.1:8420"
     skip_seed_verification: bool = False
     seed_watchlist: bool = True

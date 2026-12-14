@@ -1,9 +1,12 @@
 import asyncio
 import logging
+import time
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 
 from roleradar import db, ingest, push, ranking
 from roleradar.ai import discovery
@@ -11,6 +14,7 @@ from roleradar.ai.providers import LLMProvider, build_provider
 from roleradar.api.deps import active_provider_row, load_app_settings, provider_config
 from roleradar.api.resumes import refresh_from_source
 from roleradar.config import get_settings
+from roleradar.ingest.scrape import AGGREGATOR_ATS_TYPES
 from roleradar.models import (
     AppSetting,
     Company,
@@ -22,11 +26,15 @@ from roleradar.models import (
     SyncRun,
     VerifyStatus,
 )
+from roleradar.ranking.prompt import _plain_description
 from roleradar.schemas import AppSettingsOut, SyncRequest
 
 log = logging.getLogger(__name__)
 SCRAPE_CONCURRENCY = 6
 LOG_TAIL = 200
+RANK_ROUND = 25
+MIN_DESCRIPTION_CHARS = 200
+AI_DISCOVERED_CATEGORY = "AI Discovered"
 SEEDED_KEY = "watchlist_seeded"
 
 _current: tuple[int, asyncio.Task] | None = None
@@ -47,8 +55,20 @@ class _Progress:
         self.stats: dict[str, int] = {}
         self.log: list[str] = []
         self._flush_lock = asyncio.Lock()
+        self._started = time.monotonic()
+        self._phase = "queued"
 
     async def update(self, message: str | None = None, **fields) -> None:
+        phase = fields.get("phase")
+        if phase and phase != self._phase:
+            log.info(
+                "sync %s phase %s -> %s after %.1fs",
+                self.run_id,
+                self._phase,
+                phase,
+                time.monotonic() - self._started,
+            )
+            self._phase = phase
         if message:
             log.info("sync %s: %s", self.run_id, message)
             self.log = [*self.log, f"{datetime.now(UTC).strftime('%H:%M:%S')} {message}"][-LOG_TAIL:]
@@ -139,6 +159,7 @@ async def _verify_all() -> None:
 async def _run(run_id: int, request: SyncRequest) -> None:
     progress = _Progress(run_id)
     run_started_at = datetime.now(UTC)
+    log.info("sync %s started options=%s", run_id, request.model_dump())
     try:
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
             await _refresh_url_resumes(progress, client, request.resume_ids)
@@ -168,11 +189,13 @@ async def _run(run_id: int, request: SyncRequest) -> None:
         await progress.update(
             "Sync complete", status="succeeded", phase="done", finished_at=datetime.now(UTC)
         )
+        log.info("sync %s finished status=succeeded stats=%s", run_id, progress.stats)
     except asyncio.CancelledError:
         await progress.update("Cancelled", status="cancelled", phase="done", finished_at=datetime.now(UTC))
+        log.info("sync %s finished status=cancelled stats=%s", run_id, progress.stats)
         raise
     except Exception as e:
-        log.exception("sync %s failed", run_id)
+        log.exception("sync %s failed stats=%s", run_id, progress.stats)
         await progress.update(
             f"Failed: {e}", status="failed", phase="done", error=str(e), finished_at=datetime.now(UTC)
         )
@@ -293,7 +316,7 @@ async def _apply_board_suggestions(session, suggestions: list[dict]) -> int:
             session.add(
                 Company(
                     name=name,
-                    category=s.get("category") or "AI Discovered",
+                    category=s.get("category") or AI_DISCOVERED_CATEGORY,
                     ats_type=ats_type,
                     slug=s.get("slug"),
                     careers_url=s.get("careers_url"),
@@ -310,9 +333,39 @@ async def _apply_board_suggestions(session, suggestions: list[dict]) -> int:
     return added
 
 
-async def _jobs_needing_rank(
+@dataclass
+class _RankSelection:
+    jobs: list[Job]
+    eligible: int
+    already_ranked: int
+    undescribed_ids: set[int]
+    tiers: Counter[int] = field(default_factory=Counter)
+
+
+def _has_description(job: Job) -> bool:
+    return len(_plain_description(job.description or "").strip()) >= MIN_DESCRIPTION_CHARS
+
+
+def _interleave_by_company(rows: list[tuple[Job, int]]) -> list[tuple[Job, int]]:
+    """Tier order, then round-robin across companies so one prolific board cannot fill the cap."""
+    groups: dict[tuple[int, str], list[Job]] = {}
+    for job, tier in rows:
+        groups.setdefault((tier, job.company_name.lower()), []).append(job)
+    for jobs in groups.values():
+        jobs.sort(key=lambda j: j.id)
+        jobs.sort(key=lambda j: (j.posted_at is not None, j.posted_at), reverse=True)
+        jobs.sort(key=lambda j: j.first_seen_at, reverse=True)
+    ordered = []
+    for tier in sorted({tier for tier, _ in groups}):
+        companies = [groups[key] for key in sorted(k for k in groups if k[0] == tier)]
+        for depth in range(max(len(jobs) for jobs in companies)):
+            ordered += [(jobs[depth], tier) for jobs in companies if depth < len(jobs)]
+    return ordered
+
+
+async def _select_for_rank(
     session, resume: Resume, provider: str, model: str, comp_baseline: int, limit: int
-) -> list[Job]:
+) -> _RankSelection:
     ranked = set(
         (
             await session.execute(
@@ -328,34 +381,63 @@ async def _jobs_needing_rank(
     dismissed = select(JobStatus.job_id).where(
         JobStatus.resume_id == resume.id, JobStatus.status == JobStatusValue.dismissed
     )
+    tier = case(
+        (Job.company_id.is_(None), 2),
+        (Company.ats_type.in_(AGGREGATOR_ATS_TYPES), 2),
+        (Company.category == AI_DISCOVERED_CATEGORY, 1),
+        else_=0,
+    ).label("tier")
     candidates = (
         await session.execute(
-            select(Job)
+            select(Job, tier)
+            .outerjoin(Company, Job.company_id == Company.id)
             .where(Job.prefilter_passed | Job.prefilter_override)
             .where(Job.id.not_in(dismissed))
-            .order_by(Job.first_seen_at.desc())
+            .order_by(tier, Job.first_seen_at.desc(), Job.id)
         )
-    ).scalars()
-    return [job for job in candidates if (job.id, job.content_hash) not in ranked][:limit]
+    ).all()
+    unranked = [(job, t) for job, t in candidates if (job.id, job.content_hash) not in ranked]
+    described = [(job, t) for job, t in unranked if _has_description(job)]
+    selected = _interleave_by_company(described)[:limit]
+    return _RankSelection(
+        jobs=[job for job, _ in selected],
+        eligible=len(candidates),
+        already_ranked=len(candidates) - len(unranked),
+        undescribed_ids={job.id for job, _ in unranked} - {job.id for job, _ in described},
+        tiers=Counter(t for _, t in selected),
+    )
+
+
+async def _jobs_needing_rank(
+    session, resume: Resume, provider: str, model: str, comp_baseline: int, limit: int
+) -> list[Job]:
+    return (await _select_for_rank(session, resume, provider, model, comp_baseline, limit)).jobs
 
 
 async def _rank(progress, provider: LLMProvider, provider_type, model, resumes, app_settings) -> None:
     work: list[tuple[Resume, list[Job]]] = []
+    undescribed: set[int] = set()
     async with db.sessionmaker()() as session:
         for resume in resumes:
-            work.append(
-                (
-                    resume,
-                    await _jobs_needing_rank(
-                        session,
-                        resume,
-                        provider_type,
-                        model,
-                        app_settings.comp_baseline,
-                        app_settings.max_rank_per_sync,
-                    ),
-                )
+            selection = await _select_for_rank(
+                session,
+                resume,
+                provider_type,
+                model,
+                app_settings.comp_baseline,
+                app_settings.max_rank_per_sync,
             )
+            work.append((resume, selection.jobs))
+            undescribed |= selection.undescribed_ids
+            await progress.update(
+                f'rank selection resume={resume.id} "{resume.label}": {selection.eligible} eligible, '
+                f"{selection.already_ranked} already ranked, {len(selection.undescribed_ids)} skipped "
+                f"(no description), {len(selection.jobs)} selected (tier0={selection.tiers[0]} "
+                f"tier1={selection.tiers[1]} tier2={selection.tiers[2]}) "
+                f"provider={provider_type} model={model}"
+            )
+    if undescribed:
+        await progress.update(f"Skipped {len(undescribed)} jobs with no description")
     total = sum(len(jobs) for _, jobs in work)
     await progress.update(
         f"Ranking {total} job/resume pairs with {provider_type}:{model}",
@@ -364,17 +446,21 @@ async def _rank(progress, provider: LLMProvider, provider_type, model, resumes, 
         progress_total=total,
     )
     done = 0
-    for resume, jobs in work:
-        if not jobs:
-            continue
+    longest = max((len(jobs) for _, jobs in work), default=0)
+    # Rounds across resumes so an interrupted sync leaves every resume partly ranked.
+    for offset in range(0, longest, RANK_ROUND):
+        for resume, jobs in work:
+            batch = jobs[offset : offset + RANK_ROUND]
+            if not batch:
+                continue
 
-        async def on_progress(ok: bool, job: Job, error: str | None = None, _label=resume.label) -> None:
-            nonlocal done
-            done += 1
-            await progress.bump_stats(**({"ranked": 1} if ok else {"rank_errors": 1}))
-            await progress.update(None if ok else f"[{_label}] {job.title}: {error}", progress_done=done)
+            async def on_progress(ok: bool, job: Job, error: str | None = None, _label=resume.label) -> None:
+                nonlocal done
+                done += 1
+                await progress.bump_stats(**({"ranked": 1} if ok else {"rank_errors": 1}))
+                await progress.update(None if ok else f"[{_label}] {job.title}: {error}", progress_done=done)
 
-        await ranking.rank_many(
-            db.sessionmaker(), provider, resume, jobs, app_settings.comp_baseline, on_progress
-        )
-        await progress.update(f"[{resume.label}] ranked {len(jobs)} jobs")
+            await ranking.rank_many(
+                db.sessionmaker(), provider, resume, batch, app_settings.comp_baseline, on_progress
+            )
+            await progress.update(f"[{resume.label}] ranked {len(batch)} jobs")

@@ -65,7 +65,7 @@ async def _job(url: str, title: str = "Systems Engineer", location: str = "NYC")
             title=title,
             normalized_title=title.lower(),
             location=location,
-            description="same",
+            description="same " * 50,
             content_hash="h",
         )
         s.add(j)

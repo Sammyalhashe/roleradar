@@ -41,6 +41,7 @@ For the design, data model and internals, see [README.org](README.org).
 - [Adding target companies](#adding-target-companies)
 - [Deployment](#deployment)
 - [Backups](#backups)
+- [Debugging](#debugging)
 - [Testing](#testing)
 
 ## Quick start
@@ -138,6 +139,7 @@ directory. Every variable is optional.
 | `ROLERADAR_ALLOWED_HOSTS`         | `*`                              | Comma-separated `Host` header values the API accepts. Any other host gets `400`. See [Restrict allowed hosts](#restrict-allowed-hosts). |
 | `ROLERADAR_FETCH_ALLOWED_HOSTS`   | empty                            | Comma-separated `host:port` pairs that resume URLs may fetch even though they resolve to private addresses, e.g. `cv.lan:443`. Everything else must be public. |
 | `ROLERADAR_VAPID_SUBJECT`         | `https://github.com`             | Contact the push services see with each notification: a `mailto:` address or an `https://` URL with no path. Set `mailto:you@example.com` for a real contact. |
+| `ROLERADAR_LOG_LEVEL`             | `INFO`                           | Level of the `roleradar` logger (`DEBUG`, `INFO`, `WARNING`, `ERROR`). See [Debugging](#debugging). |
 | `ROLERADAR_SYNC_INTERVAL_MINUTES` | `0`                              | Scheduler interval. Non-zero overrides the interval set in AI Settings. `0` defers to AI Settings. |
 | `ROLERADAR_API_BASE_FOR_SCHEDULER`| `http://127.0.0.1:8420`          | Base URL the scheduler process calls. |
 | `ROLERADAR_SEED_WATCHLIST`        | `true`                           | Seed the starting watchlist on the first start only. See the note below. |
@@ -167,10 +169,24 @@ Settings stored in the database and edited under **AI Settings**:
 | SearXNG URL                    | Adds a `searxng_search` tool to the discovery agent. |
 | Comp baseline (USD)            | Your current all-cash comp. The ranking prompt compares each job against it. Changing it re-ranks on the next sync. |
 | Sync interval (minutes)        | Scheduler interval. `0` disables scheduled syncs. |
-| Max jobs ranked per sync       | Upper bound per resume per sync. Default `200`, newest jobs first. |
+| Max jobs ranked per sync       | Upper bound per resume per sync. Default `200`. See [How jobs are picked for ranking](#how-jobs-are-picked-for-ranking). |
 | Title prefilter                | Excludes titles that match the exclude patterns (interns, recruiters, sales and so on). |
 | Require engineering role       | Excludes titles that do not look like engineering roles. |
 | AI company discovery           | Turns the discovery phase on or off. |
+
+### How jobs are picked for ranking
+
+- **Priority order.** Watchlist companies come first, then AI-discovered companies, then aggregator
+  postings (Hacker News, BuiltIn). Within a tier the newest jobs go first. The per-sync cap cuts off
+  the tail, so the watchlist is never starved by a large aggregator.
+- **Round-robin.** Resumes are ranked in rounds of 25 jobs each (resume A, then B, then A again), so a
+  cancelled or interrupted sync leaves every resume partly ranked.
+- **Empty postings are skipped.** A job with fewer than 200 characters of description is not sent to the
+  model and shows no ranking. BuiltIn detail pages are fetched during the scrape to fill descriptions.
+  Once a later scrape fills one in, the job is ranked on the next sync.
+- **Comp-viability cap.** When the model reports a `comp_viability` below 0.3, a "Strong Target" or
+  "Worth Applying" verdict is lowered to "Stretch / Pivot" and the score is capped at 65, even if the
+  model ignored the prompt rule that pay and location constrain the verdict.
 
 ## Configuring AI providers
 
@@ -863,6 +879,25 @@ To restore, stop the service, replace `roleradar.db` with the backup, delete any
 `roleradar.db-wal` and `roleradar.db-shm`, restore `resumes/`, and start the service.
 
 Back up `ROLERADAR_SECRET_KEY` separately. Without it, restored API keys cannot be decrypted.
+
+## Debugging
+
+Application logs go to stderr, so under systemd they are in the journal: `journalctl -u roleradar -f`.
+Set `ROLERADAR_LOG_LEVEL=DEBUG` for more. Secrets, API keys and resume text are never logged. The lines
+worth knowing:
+
+```text
+INFO roleradar.sync.orchestrator: sync 12 phase scraping -> ranking after 84.2s
+INFO roleradar.sync.orchestrator: sync 12: rank selection resume=2 "Trading & Low-Latency": 412 eligible, 180 already ranked, 37 skipped (no description), 195 selected (tier0=150 tier1=20 tier2=25) provider=venice model=deepseek-v4-1-flash
+INFO roleradar.ranking: verdict capped job=88 resume=2: Worth Applying/80 -> Stretch / Pivot/65 (comp_viability=0.12)
+WARNING roleradar.ranking: ranking failed resume_id=2 job_id=91 company='Acme' title='Staff Engineer' provider=venice model=deepseek-v4-1-flash: RankingError: ...
+WARNING roleradar.scrapers.builtin: builtin detail page failed url=https://builtin.com/job/... : 404
+INFO roleradar.scrapers.builtin: builtin BuiltInNYC (C++): 40 cards, 37 descriptions fetched, 3 failed
+INFO roleradar.sync.orchestrator: sync 12 finished status=succeeded stats={'ranked': 195, ...}
+```
+
+Failure messages are cut to 300 characters. The same sync log is also stored on the run and shown in
+the UI.
 
 ## Testing
 

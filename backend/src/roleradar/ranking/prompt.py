@@ -23,6 +23,12 @@ domains, scale) that map to the job's actual requirements. Generic praise is a f
 no existing users or guardrails, you own every decision and every outage; "fast-paced" -> \
 thin process, pager load, shifting priorities; "modernizing legacy stack" -> mostly migration \
 and keeping old code alive. Only decode phrases that actually appear in the description.
+- Location and pay are hard constraints on the verdict. "Strong Target" and "Worth Applying" require \
+the role's location or work mode to fit the standing context and the realistic cash comp to meet the \
+baseline or plausibly be able to. If the realistic cash ceiling is below the baseline, or the role \
+needs relocation or 5-day on-site that the standing context does not accept, the verdict is at most \
+"Stretch / Pivot" and fit_score is at most 65.
+- A missing location, salary, or description is a watchout, never a reason to assume the best case.
 - missing_or_watchouts: concrete gaps and red flags: unlisted salary, 5-day on-site, stack \
 mismatch with the resume, seniority mismatch, relocation, on-call, visa or clearance needs, vague scope.
 """

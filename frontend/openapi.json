@@ -3962,6 +3962,7 @@
             "type": "string",
             "enum": [
               "queued",
+              "resumes",
               "scraping",
               "filtering",
               "discovering",

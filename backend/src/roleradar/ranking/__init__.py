@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
@@ -17,10 +18,17 @@ from roleradar.models import Job, Ranking, Resume, Verdict, utcnow
 from roleradar.ranking.prompt import RANKING_SCHEMA, SYSTEM_PROMPT, build_user_prompt
 from roleradar.schemas import RankingResult
 
+log = logging.getLogger(__name__)
+
+MAX_LOGGED_ERROR_CHARS = 300
+
 ProgressCallback = Callable[[bool, Job, str | None], Awaitable[None]]
 
 
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
+
+COMP_VIABILITY_FLOOR = 0.3
+COMP_CAPPED_SCORE = 65
 
 
 class RankingError(Exception):
@@ -74,7 +82,7 @@ async def rank_job(
         )
     except Exception as e:  # noqa: BLE001 - any provider failure is a ranking failure for the caller
         raise RankingError(f"{type(e).__name__}: {e}") from e
-    result = coerce_ranking(raw)
+    result = coerce_ranking(raw, context=f"job={job.id} resume={resume.id}")
 
     row = existing or Ranking(
         resume_hash=resume_hash,
@@ -119,6 +127,17 @@ async def rank_many(
                 async with sessionmaker() as session:
                     row = await rank_job(session, provider, resume, job, comp_baseline)
             except Exception as e:  # noqa: BLE001 - reported per job so one failure never aborts the batch
+                log.warning(
+                    "ranking failed resume_id=%s job_id=%s company=%r title=%r provider=%s model=%s: %s: %s",
+                    resume.id,
+                    job.id,
+                    job.company_name,
+                    job.title,
+                    provider.config.type,
+                    provider.config.model,
+                    type(e).__name__,
+                    str(e)[:MAX_LOGGED_ERROR_CHARS],
+                )
                 if on_progress:
                     await on_progress(False, job, f"{type(e).__name__}: {e}")
                 return None
@@ -137,6 +156,9 @@ _VERDICT_BY_LEADING_WORD = {
     "pivot": Verdict.stretch,
     "skip": Verdict.skip,
 }
+
+
+_CAPPED_VERDICTS = {Verdict.strong_target, Verdict.worth_applying}
 
 
 def _coerce_verdict(value: Any, score: int) -> Verdict:
@@ -192,15 +214,29 @@ def _coerce_strings(value: Any) -> list[str]:
     return [str(v) for v in value if str(v).strip()] if isinstance(value, list) else []
 
 
-def coerce_ranking(data: dict[str, Any]) -> RankingResult:
+def coerce_ranking(data: dict[str, Any], context: str = "") -> RankingResult:
     """Normalize near-miss LLM output (score as text/float, verdict variants, percent viability)."""
     score = _coerce_score(data.get("fit_score"))
+    verdict = _coerce_verdict(data.get("verdict"), score)
+    viability = _coerce_viability(data.get("comp_viability"))
+    if viability is not None and viability < COMP_VIABILITY_FLOOR and verdict in _CAPPED_VERDICTS:
+        capped_score = min(score, COMP_CAPPED_SCORE)
+        log.info(
+            "verdict capped %s: %s/%d -> %s/%d (comp_viability=%.2f)",
+            context,
+            verdict.value,
+            score,
+            Verdict.stretch.value,
+            capped_score,
+            viability,
+        )
+        verdict, score = Verdict.stretch, capped_score
     try:
         return RankingResult(
             fit_score=score,
-            verdict=_coerce_verdict(data.get("verdict"), score),
+            verdict=verdict,
             comp_reality_check=str(data.get("comp_reality_check") or ""),
-            comp_viability=_coerce_viability(data.get("comp_viability")),
+            comp_viability=viability,
             why_it_fits_this_resume=str(data.get("why_it_fits_this_resume") or ""),
             buzzword_decode=_coerce_buzzwords(data.get("buzzword_decode")),
             missing_or_watchouts=_coerce_strings(data.get("missing_or_watchouts")),

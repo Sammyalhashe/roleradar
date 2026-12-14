@@ -52,12 +52,23 @@ LEETCODE_SNEHASISHROY_CSV = (
 )
 
 
+# Ranking skips postings under 200 characters, and this text must add no scoring vocabulary.
+DESCRIPTION_FILLER = (
+    " Our team ships weekly, reviews every change together, and values clear writing, ownership and "
+    "a calm on-call rotation. We hire carefully and mentor generously."
+)
+
+
 @dataclass(frozen=True)
 class MockJob:
     slug: str
     title: str
-    description: str
+    body: str
     location: str = "New York, NY"
+
+    @property
+    def description(self) -> str:
+        return self.body + DESCRIPTION_FILLER
 
 
 GREENHOUSE_SLUG, ASHBY_SLUG, LEVER_SLUG = "mockhft", "mockchain", "mockfund"
@@ -182,7 +193,7 @@ def _discovery_reply(messages: list[dict[str, Any]], base_url: str) -> dict[str,
                 "title": DISCOVERED_TITLE,
                 "url": f"{base_url}/discovered/platform-engineer",
                 "location": "Remote",
-                "why": "Open role found by probing a mock board.",
+                "why": "Open role found by probing a mock board." + DESCRIPTION_FILLER,
             }
         ],
         "boards": [],

@@ -279,3 +279,64 @@ async def test_rank_many_bounded_concurrency_and_progress(db_session, trading):
 
     again = await rank_many(db.sessionmaker(), provider, trading, jobs[:5], 250_000)
     assert len(again) == 5 and len(provider.calls) == 6
+
+
+def _result(verdict: str, score: int, viability):
+    return coerce_ranking(
+        {"fit_score": score, "verdict": verdict, "comp_viability": viability, "comp_reality_check": "x"}
+    )
+
+
+@pytest.mark.parametrize("verdict", ["Strong Target", "Worth Applying"])
+def test_low_comp_viability_caps_verdict_and_score(verdict):
+    result = _result(verdict, 80, 0.1)
+
+    assert (result.verdict, result.fit_score) == (Verdict.stretch, 65)
+
+
+@pytest.mark.parametrize("viability", [None, 0.8, 0.3])
+def test_unknown_or_adequate_viability_is_left_alone(viability):
+    result = _result("Worth Applying", 80, viability)
+
+    assert (result.verdict, result.fit_score) == (Verdict.worth_applying, 80)
+
+
+def test_comp_cap_never_raises_a_skip_or_a_lower_score():
+    skip = _result("Skip", 20, 0.0)
+    stretch = _result("Stretch / Pivot", 50, 0.1)
+
+    assert (skip.verdict, skip.fit_score) == (Verdict.skip, 20)
+    assert (stretch.verdict, stretch.fit_score) == (Verdict.stretch, 50)
+
+
+def test_verdict_cap_is_logged_with_context(caplog):
+    with caplog.at_level("INFO", logger="roleradar.ranking"):
+        coerce_ranking(
+            {"fit_score": 80, "verdict": "Worth Applying", "comp_viability": 0.12}, context="job=7 resume=2"
+        )
+
+    assert (
+        "verdict capped job=7 resume=2: Worth Applying/80 -> Stretch / Pivot/65 (comp_viability=0.12)"
+        in caplog.text
+    )
+
+
+async def test_rank_failure_logs_one_warning_with_identifiers(db_session, trading, caplog):
+    job = await add_job(db_session, title="Exploding Role")
+    provider = FakeProvider(fail_titles=("Exploding Role",))
+
+    with caplog.at_level("WARNING", logger="roleradar.ranking"):
+        await rank_many(db.sessionmaker(), provider, trading, [job], 250_000)
+
+    [record] = [r for r in caplog.records if r.levelname == "WARNING"]
+    message = record.getMessage()
+    for expected in (
+        f"resume_id={trading.id}",
+        f"job_id={job.id}",
+        "Acme Trading",
+        "Exploding Role",
+        "local",
+        "fake-model",
+        "RankingError: RuntimeError: provider exploded",
+    ):
+        assert expected in message

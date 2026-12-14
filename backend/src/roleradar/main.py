@@ -19,9 +19,20 @@ FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
 REVALIDATED_FILES = {"sw.js", "manifest.webmanifest"}
 
 
+def configure_logging() -> None:
+    """Own the `roleradar` logger so app lines reach stderr (journald) whatever uvicorn does to root."""
+    logger = logging.getLogger("roleradar")
+    logger.setLevel(get_settings().log_level.upper())
+    logger.propagate = False
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        logger.addHandler(handler)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    logging.basicConfig(level=logging.INFO)
+    configure_logging()
     use_system_trust_store()
     db.init_engine()
     await db.create_all()

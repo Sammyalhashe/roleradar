@@ -356,7 +356,7 @@ class SyncRequest(BaseModel):
     company_ids: list[int] | None = None
 
 
-SyncPhase = Literal["queued", "scraping", "filtering", "discovering", "ranking", "done"]
+SyncPhase = Literal["queued", "resumes", "scraping", "filtering", "discovering", "ranking", "done"]
 
 
 class SyncRunOut(ORM):
