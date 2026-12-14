@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from roleradar.ai.providers import LLMProvider
+from roleradar.ai.providers.common import ProviderFatalError
 from roleradar.models import Job, Ranking, Resume, Verdict, utcnow
 from roleradar.ranking.prompt import RANKING_SCHEMA, SYSTEM_PROMPT, build_user_prompt
 from roleradar.schemas import RankingResult
@@ -21,6 +22,7 @@ from roleradar.schemas import RankingResult
 log = logging.getLogger(__name__)
 
 MAX_LOGGED_ERROR_CHARS = 300
+MAX_CONSECUTIVE_FAILURES = 10
 
 ProgressCallback = Callable[[bool, Job, str | None], Awaitable[None]]
 
@@ -33,6 +35,22 @@ COMP_CAPPED_SCORE = 65
 
 class RankingError(Exception):
     pass
+
+
+class RankingAborted(Exception):
+    """Raised once by rank_many when every further call is expected to fail."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _fatal_cause(error: BaseException) -> ProviderFatalError | None:
+    while error is not None:
+        if isinstance(error, ProviderFatalError):
+            return error
+        error = error.__cause__
+    return None
 
 
 def profile_hash(resume: Resume, comp_baseline: int) -> str:
@@ -118,11 +136,19 @@ async def rank_many(
     comp_baseline: int,
     on_progress: ProgressCallback | None = None,
 ) -> list[Ranking]:
-    """Rank jobs with bounded concurrency; per-job failures are reported via on_progress, never raised."""
+    """Rank jobs with bounded concurrency; per-job failures are reported via on_progress, never raised.
+
+    A fatal provider error (bad key, no credit) or MAX_CONSECUTIVE_FAILURES in a row stops new jobs from
+    starting, lets in-flight ones finish, then raises RankingAborted once."""
     limit = asyncio.Semaphore(max(1, provider.config.concurrency))
+    abort_reason: str | None = None
+    failure_streak = 0
 
     async def rank_one(job: Job) -> Ranking | None:
+        nonlocal abort_reason, failure_streak
         async with limit:
+            if abort_reason is not None:
+                return None
             try:
                 async with sessionmaker() as session:
                     row = await rank_job(session, provider, resume, job, comp_baseline)
@@ -138,14 +164,25 @@ async def rank_many(
                     type(e).__name__,
                     str(e)[:MAX_LOGGED_ERROR_CHARS],
                 )
+                failure_streak += 1
+                if abort_reason is None and (fatal := _fatal_cause(e)):
+                    abort_reason = str(fatal)
+                elif abort_reason is None and failure_streak >= MAX_CONSECUTIVE_FAILURES:
+                    abort_reason = (
+                        f"{failure_streak} consecutive ranking failures (last: "
+                        f"{str(e)[:MAX_LOGGED_ERROR_CHARS]})"
+                    )
                 if on_progress:
                     await on_progress(False, job, f"{type(e).__name__}: {e}")
                 return None
+        failure_streak = 0
         if on_progress:
             await on_progress(True, job, None)
         return row
 
     results = await asyncio.gather(*(rank_one(job) for job in jobs))
+    if abort_reason is not None:
+        raise RankingAborted(abort_reason)
     return [r for r in results if r is not None]
 
 

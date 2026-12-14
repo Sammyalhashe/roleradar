@@ -194,7 +194,7 @@ class ScriptedProvider(LLMProvider):
     async def run_agent(self, system, user, tools, max_steps=8):
         return AgentResult(text=self.agent_text)
 
-    async def complete_json(self, system, user, json_schema):
+    async def complete_json(self, system, user, json_schema, web_search=False):
         self.repair_calls += 1
         return self.repaired
 

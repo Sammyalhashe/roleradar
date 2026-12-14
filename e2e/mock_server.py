@@ -242,7 +242,12 @@ def _chat_reply(world: MockWorld, authorization: str | None, payload: dict[str, 
     else:
         world.llm_calls.append(LLMCall("other", authorization, payload))
         message = {"role": "assistant", "content": "{}"}
-    return {"id": "chatcmpl-e2e", "object": "chat.completion", "choices": [{"index": 0, "message": message}]}
+    return {
+        "id": "chatcmpl-e2e",
+        "object": "chat.completion",
+        "choices": [{"index": 0, "message": message}],
+        "usage": {"prompt_tokens": 1000, "completion_tokens": 100},
+    }
 
 
 def _greenhouse_body(slug: str) -> dict[str, Any]:

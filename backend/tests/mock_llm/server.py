@@ -33,6 +33,7 @@ class _Scripted:
     status: int = 200
     delay_s: float = 0.0
     content_type: str | None = None
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -56,9 +57,12 @@ class MockLLM:
         status: int = 200,
         delay_s: float = 0.0,
         content_type: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         """Queue one response; `body` may be a callable taking the RecordedRequest."""
-        self._routes[(method.upper(), path)].append(_Scripted(body, status, delay_s, content_type))
+        self._routes[(method.upper(), path)].append(
+            _Scripted(body, status, delay_s, content_type, headers or {})
+        )
 
     def last(self, path: str | None = None) -> RecordedRequest:
         matching = [r for r in self.requests if path is None or r.path == path]
@@ -91,8 +95,13 @@ class MockLLM:
             self._in_flight -= 1
         body = scripted.body(record) if callable(scripted.body) else scripted.body
         if isinstance(body, str):
-            return Response(body, scripted.status, media_type=scripted.content_type or "text/plain")
-        return JSONResponse(body, scripted.status)
+            return Response(
+                body,
+                scripted.status,
+                media_type=scripted.content_type or "text/plain",
+                headers=scripted.headers,
+            )
+        return JSONResponse(body, scripted.status, headers=scripted.headers)
 
     def app(self) -> Starlette:
         methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]

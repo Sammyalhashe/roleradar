@@ -289,3 +289,48 @@ def test_app_is_installable_and_offers_notifications(page: Page, api_app_url: st
     page.get_by_test_id("open-provider-settings").click()
     expect(page.get_by_test_id("notification-settings")).to_be_visible()
     expect(page.get_by_test_id("notification-status")).to_be_visible()
+
+
+def test_ranking_never_searches_and_a_second_sync_skips_discovery(
+    api_app_url: str, mock_world: MockWorld
+) -> None:
+    api = httpx.Client(base_url=api_app_url, timeout=10)
+    api.post(
+        "/api/providers",
+        json={
+            "type": "venice",
+            "name": "E2E Venice",
+            "base_url": f"{mock_world.url}/v1",
+            "model": MODEL,
+            "api_key": API_KEY,
+            "web_search": True,
+        },
+    ).raise_for_status()
+    api.post(
+        "/api/resumes",
+        files={"file": ("api.txt", b"Rust and Solana validator engineer", "text/plain")},
+        data={"label": "API Resume"},
+    ).raise_for_status()
+    mock_world.llm_calls.clear()
+
+    def sync() -> dict:
+        api.post("/api/sync", json={"scrape": True, "discover": True, "rank": True}).raise_for_status()
+        run = wait_for_sync(api_app_url)
+        assert run["status"] == "succeeded", run
+        return run
+
+    def search_flags(kind: str) -> set[str]:
+        return {c.payload["venice_parameters"]["enable_web_search"] for c in mock_world.calls_of(kind)}
+
+    first = sync()
+    assert search_flags("ranking") == {"off"}
+    assert search_flags("discovery") == {"on"}
+    assert re.fullmatch(r"\S+ AI usage: \d+ calls \(\d+ with web search\), .*", first["log"][-1]), first[
+        "log"
+    ]
+    assert first["stats"]["ai_usage"]["web_search_calls"] == len(mock_world.calls_of("discovery"))
+
+    discovery_calls = len(mock_world.calls_of("discovery"))
+    second = sync()
+    assert len(mock_world.calls_of("discovery")) == discovery_calls
+    assert any("AI discovery skipped (last ran" in line for line in second["log"]), second["log"]

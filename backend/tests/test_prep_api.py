@@ -7,9 +7,11 @@ from sqlalchemy import update
 
 from roleradar import db, ranking
 from roleradar.ai.providers import AgentResult, LLMProvider, ProviderConfig
+from roleradar.ai.providers.common import ProviderFatalError, ProviderHTTPError, check_response
 from roleradar.config import get_settings
 from roleradar.models import InterviewPrep, Job, Provider, Resume
-from roleradar.prep import runner
+from roleradar.prep import generate, runner
+from roleradar.schemas import AppSettingsOut
 
 LIQUIDSLR = "https://raw.example/liquidslr"
 SNEHASISHROY = "https://raw.example/snehasishroy"
@@ -273,3 +275,56 @@ async def test_startup_marks_interrupted_packs_failed(client, provider, datasets
 
 async def test_unknown_resume_or_job_is_404(client):
     assert (await client.get(_path(1, 999))).status_code == 404
+
+
+class QuestionFallbackProvider(PrepProvider):
+    def __init__(self):
+        super().__init__()
+        self.search_flags: list[bool] = []
+
+    async def complete_json(self, system, user, json_schema, web_search=False):
+        self.search_flags.append(web_search)
+        return AGENT_QUESTIONS
+
+    async def run_agent(self, system, user, tools, max_steps=8):
+        return AgentResult(text="prose notes", citations=["https://www.reddit.com/r/x"])
+
+
+async def test_question_fallback_conversion_may_search():
+    provider = QuestionFallbackProvider()
+    job = Job(company_name="Acme", title="Eng", description="d")
+    async with httpx.AsyncClient() as client:
+        await generate._questions(provider, job, AppSettingsOut(), client)
+    assert provider.search_flags == [True]
+
+
+class OutOfCreditProvider(PrepProvider):
+    def __init__(self):
+        super().__init__()
+        with pytest.raises(ProviderHTTPError) as caught:
+            check_response(httpx.Response(402, text="Insufficient balance"))
+        self.failure = caught.value
+
+    async def complete_json(self, system, user, json_schema, web_search=False):
+        raise self.failure
+
+    async def run_agent(self, system, user, tools, max_steps=8):
+        raise self.failure
+
+
+async def test_out_of_credit_is_reported_once_across_prep_sections(monkeypatch):
+    async def no_lists(client, company):
+        return []
+
+    monkeypatch.setattr(generate, "company_problems", no_lists)
+    provider = OutOfCreditProvider()
+    assert isinstance(provider.failure, ProviderFatalError)
+    row = Provider(type="openai", name="OA", model="m", web_search=True, is_active=True)
+
+    async with httpx.AsyncClient() as client:
+        pack = await generate.build_pack(
+            Job(company_name="Acme", title="Eng", description="d"), provider, row, AppSettingsOut(), client
+        )
+
+    failures = [n for n in pack.notes if "insufficient balance" in n]
+    assert len(failures) == 1

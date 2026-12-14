@@ -58,6 +58,10 @@
         <input id="set-max-rank" class="input" type="number" min="0" bind:value={draft.max_rank_per_sync} />
       </div>
       <div>
+        <label class="label" for="set-discovery-hours">AI discovery at most every (hours)</label>
+        <input id="set-discovery-hours" class="input" type="number" min="0" bind:value={draft.discovery_interval_hours} />
+      </div>
+      <div>
         <label class="label" for="set-notify">Notify at fit ≥ (empty = off)</label>
         <input id="set-notify" class="input" type="number" min="0" max="100" bind:value={draft.notify_min_fit} />
       </div>

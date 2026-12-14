@@ -645,6 +645,11 @@ export interface components {
              */
             discovery_enabled: boolean;
             /**
+             * Discovery Interval Hours
+             * @default 24
+             */
+            discovery_interval_hours: number;
+            /**
              * Max Rank Per Sync
              * @default 200
              */

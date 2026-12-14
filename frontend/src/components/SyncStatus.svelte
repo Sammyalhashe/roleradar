@@ -38,20 +38,27 @@
     {running ? 'Syncing…' : 'Sync & Rank'}
   </button>
   <button
-    class="flex min-w-28 flex-col rounded max-md:min-w-0 px-1 text-left font-mono text-xs hover:bg-zinc-200 dark:hover:bg-zinc-800"
+    class="btn flex min-w-28 max-w-56 items-center gap-1 text-left font-mono text-xs max-md:min-w-0"
+    data-testid="sync-toggle"
     aria-expanded={showLog}
-    title="Toggle sync log"
+    title="Show sync log"
     onclick={() => (showLog = !showLog)}
   >
-    <span data-testid="sync-status" class={run?.status === 'failed' ? 'text-red-500' : ''}>
-      {statusText}{#if running && run && run.progress_total > 0}&nbsp;{run.progress_done}/{run.progress_total}{/if}
-    </span>
-    {#if running}
-      <span class="mt-0.5 h-1 w-full rounded bg-zinc-300 dark:bg-zinc-700">
-        <span class="block h-1 rounded bg-sky-500" style="width: {percent}%"></span>
+    <span class="flex min-w-0 flex-1 flex-col">
+      <span data-testid="sync-status" class="truncate {run?.status === 'failed' ? 'text-red-500' : ''}">
+        {statusText}{#if running && run && run.progress_total > 0}&nbsp;{run.progress_done}/{run.progress_total}{/if}
       </span>
-    {/if}
+      {#if running}
+        <span class="mt-0.5 h-1 w-full rounded bg-zinc-300 dark:bg-zinc-700">
+          <span class="block h-1 rounded bg-sky-500" style="width: {percent}%"></span>
+        </span>
+      {/if}
+    </span>
+    <span aria-hidden="true">▾</span>
   </button>
+  {#if running}
+    <button class="btn font-mono text-xs" data-testid="sync-cancel" onclick={cancel}>Cancel</button>
+  {/if}
   {#if startSync.error}
     <span class="font-mono text-xs text-red-500" role="alert">{startSync.error.message}</span>
   {/if}

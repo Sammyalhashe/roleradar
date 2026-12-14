@@ -38,4 +38,12 @@ describe('sync polling', () => {
     expect(syncStatusText(run({ status: 'failed', phase: 'ranking' }))).toBe('failed')
     expect(syncStatusText(null)).toBe('idle')
   })
+
+  it('appends the first line of a failed run error, truncated', () => {
+    const failed = (error: string | null) => syncStatusText(run({ status: 'failed', error }))
+    expect(failed('Ranking stopped: out of credit\nTraceback...')).toBe('failed: Ranking stopped: out of credit')
+    expect(failed('x'.repeat(200))).toBe(`failed: ${'x'.repeat(59)}…`)
+    expect(failed('')).toBe('failed')
+    expect(syncStatusText(run({ status: 'cancelled', error: 'ignored' }))).toBe('cancelled')
+  })
 })

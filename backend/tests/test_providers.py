@@ -14,8 +14,16 @@ from mock_llm.server import (
     responses_response,
 )
 from roleradar.ai.jsonutil import extract_json, schema_errors
-from roleradar.ai.providers import ProviderConfig, ProviderError, build_provider
-from roleradar.ai.providers.common import REPAIR_PROMPT, json_instructions
+from roleradar.ai.providers import ProviderConfig, ProviderError, build_provider, common
+from roleradar.ai.providers.common import (
+    DEFAULT_RETRY_AFTER_S,
+    MAX_RETRY_WAIT_S,
+    REPAIR_PROMPT,
+    ProviderFatalError,
+    ProviderHTTPError,
+    check_response,
+    json_instructions,
+)
 from roleradar.ai.tools import build_tools
 from roleradar.schemas import AppSettingsOut
 from roleradar.scrapers.base import ProbeResult
@@ -227,18 +235,33 @@ async def test_openrouter_online_suffix_and_headers(llm):
 
 
 async def test_openrouter_plugin_mode_and_no_web_search(llm):
-    llm.queue("POST", "/api/v1/chat/completions", chat_response('{"score": 1, "label": "a"}'))
-    llm.queue("POST", "/api/v1/chat/completions", chat_response('{"score": 1, "label": "a"}'))
+    for _ in range(3):
+        llm.queue("POST", "/api/v1/chat/completions", chat_response('{"score": 1, "label": "a"}'))
     plugin = make(
         "openrouter", f"{llm.url}/api/v1", api_key="k", web_search=True, extra={"web_mode": "plugin"}
     )
-    await plugin.complete_json(SYSTEM, USER, SCHEMA)
+    await plugin.complete_json(SYSTEM, USER, SCHEMA, web_search=True)
     assert llm.last().json["model"] == "test-model"
     assert llm.last().json["plugins"] == [{"id": "web"}]
 
+    await plugin.complete_json(SYSTEM, USER, SCHEMA)
+    assert "plugins" not in llm.last().json
+
     plain = make("openrouter", f"{llm.url}/api/v1", api_key="k")
-    await plain.complete_json(SYSTEM, USER, SCHEMA)
+    await plain.complete_json(SYSTEM, USER, SCHEMA, web_search=True)
     assert llm.last().json["model"] == "test-model" and "plugins" not in llm.last().json
+
+
+async def test_openrouter_ranking_uses_bare_model_and_discovery_fallback_uses_online(llm):
+    for _ in range(2):
+        llm.queue("POST", "/api/v1/chat/completions", chat_response('{"score": 1, "label": "a"}'))
+    provider = make("openrouter", f"{llm.url}/api/v1", api_key="k", web_search=True, model="openai/gpt-4o")
+
+    await provider.complete_json(SYSTEM, USER, SCHEMA)
+    assert llm.last().json["model"] == "openai/gpt-4o"
+
+    await provider.complete_json(SYSTEM, USER, SCHEMA, web_search=True)
+    assert llm.last().json["model"] == "openai/gpt-4o:online"
 
 
 async def test_openrouter_test_connection_checks_key(llm):
@@ -257,18 +280,26 @@ async def test_openrouter_test_connection_checks_key(llm):
 # ---------------------------------------------------------------- Venice
 
 
-@pytest.mark.parametrize(("web_search", "flag"), [(True, "on"), (False, "off")])
-async def test_venice_parameters(llm, web_search, flag):
+@pytest.mark.parametrize(
+    ("provider_flag", "requested", "expected"),
+    [(True, False, "off"), (True, True, "on"), (False, True, "off"), (False, False, "off")],
+)
+async def test_venice_complete_json_searches_only_when_flag_and_request_agree(
+    llm, provider_flag, requested, expected
+):
     llm.queue("POST", "/api/v1/chat/completions", chat_response('{"score": 2, "label": "v"}'))
-    provider = make("venice", f"{llm.url}/api/v1", api_key="vn-key", web_search=web_search)
-    assert await provider.complete_json(SYSTEM, USER, SCHEMA) == {"score": 2, "label": "v"}
+    provider = make("venice", f"{llm.url}/api/v1", api_key="vn-key", web_search=provider_flag)
+    assert await provider.complete_json(SYSTEM, USER, SCHEMA, web_search=requested) == {
+        "score": 2,
+        "label": "v",
+    }
     req = llm.last()
     assert req.path == "/api/v1/chat/completions"
     assert req.headers["authorization"] == "Bearer vn-key"
     assert req.json == {
         "model": "test-model",
         "messages": [{"role": "system", "content": FULL_SYSTEM}, {"role": "user", "content": USER}],
-        "venice_parameters": {"enable_web_search": flag},
+        "venice_parameters": {"enable_web_search": expected},
         "response_format": {"type": "json_object"},
     }
 
@@ -547,3 +578,180 @@ def test_build_provider_types_and_defaults():
     assert all(infos[t].available for t in ("local", "openrouter", "anthropic", "openai", "venice"))
     with pytest.raises(ValueError):
         build_provider(ProviderConfig(type="bogus", model="m"))
+
+
+# ---------------------------------------------------------------- web search routing
+
+
+async def test_anthropic_and_openai_accept_web_search_without_adding_a_search_tool(llm):
+    llm.queue(
+        "POST",
+        "/v1/messages",
+        anthropic_response(
+            [{"type": "tool_use", "id": "t1", "name": "emit_json", "input": {"score": 9, "label": "a"}}]
+        ),
+    )
+    llm.queue("POST", "/v1/responses", responses_response([responses_message('{"score": 5, "label": "r"}')]))
+    anthropic = make("anthropic", f"{llm.url}/v1", api_key="k", web_search=True)
+    await anthropic.complete_json(SYSTEM, USER, SCHEMA, web_search=True)
+    assert [t["name"] for t in llm.last().json["tools"]] == ["emit_json"]
+
+    openai = make("openai", f"{llm.url}/v1", api_key="k", web_search=True)
+    await openai.complete_json(SYSTEM, USER, SCHEMA, web_search=True)
+    assert "tools" not in llm.last().json
+
+
+# ---------------------------------------------------------------- fatal errors and 429 backoff
+
+
+@pytest.mark.parametrize(
+    ("status", "phrase"),
+    [(401, "API key rejected"), (402, "insufficient balance"), (403, "forbidden")],
+)
+async def test_auth_and_billing_statuses_raise_short_fatal_errors(llm, status, phrase):
+    body = {"error": "Insufficient USD or Diem balance to complete request. " + "x" * 600}
+    llm.queue("POST", "/api/v1/chat/completions", body, status=status)
+    provider = make("venice", f"{llm.url}/api/v1", api_key="k")
+
+    with pytest.raises(ProviderFatalError) as caught:
+        await provider.complete_json(SYSTEM, USER, SCHEMA)
+
+    assert caught.value.status == status
+    assert phrase in str(caught.value) and f"HTTP {status}" in str(caught.value)
+    assert str(caught.value).startswith("Venice: ") and len(str(caught.value)) < 120
+    assert "Diem" in caught.value.body
+    assert len(llm.requests) == 1
+
+
+async def test_server_errors_are_not_fatal(llm):
+    llm.queue("POST", "/api/v1/chat/completions", {"error": "boom"}, status=500)
+    provider = make("venice", f"{llm.url}/api/v1", api_key="k")
+    with pytest.raises(ProviderHTTPError) as caught:
+        await provider.complete_json(SYSTEM, USER, SCHEMA)
+    assert not isinstance(caught.value, ProviderFatalError)
+
+
+def test_retry_after_comes_from_header_then_body_then_default():
+    def failure(headers, text):
+        with pytest.raises(ProviderHTTPError) as caught:
+            check_response(httpx.Response(429, headers=headers, text=text))
+        return caught.value.retry_after
+
+    assert failure({"Retry-After": "7"}, "slow down") == 7
+    assert (
+        failure({}, '{"error":"Too many failed attempts (> 50). Please wait 30 seconds and try again"}') == 30
+    )
+    assert failure({}, "Please wait 12 seconds") == 12
+    assert failure({"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, "nope") == DEFAULT_RETRY_AFTER_S
+    assert failure({}, "nope") == DEFAULT_RETRY_AFTER_S
+
+
+@pytest.mark.parametrize(
+    ("type_", "path", "ok"),
+    [
+        ("local", "/v1/chat/completions", chat_response('{"score": 1, "label": "a"}')),
+        (
+            "anthropic",
+            "/v1/messages",
+            anthropic_response(
+                [{"type": "tool_use", "id": "t", "name": "emit_json", "input": {"score": 1, "label": "a"}}]
+            ),
+        ),
+        ("openai", "/v1/responses", responses_response([responses_message('{"score": 1, "label": "a"}')])),
+    ],
+)
+async def test_429_is_retried_after_the_advertised_wait(llm, type_, path, ok):
+    llm.queue("POST", path, {"error": "rate limited"}, status=429, headers={"Retry-After": "0"})
+    llm.queue("POST", path, ok)
+    provider = make(type_, f"{llm.url}/v1", api_key="k")
+
+    assert await provider.complete_json(SYSTEM, USER, SCHEMA) == {"score": 1, "label": "a"}
+    assert len(llm.requests) == 2
+
+
+async def test_429_gives_up_after_three_retries(llm):
+    for _ in range(5):
+        llm.queue("POST", "/v1/chat/completions", {"error": "slow"}, status=429, headers={"Retry-After": "0"})
+    provider = make("local", f"{llm.url}/v1")
+
+    with pytest.raises(ProviderHTTPError) as caught:
+        await provider.complete_json(SYSTEM, USER, SCHEMA)
+
+    assert caught.value.status == 429 and len(llm.requests) == 4
+
+
+async def test_429_wait_is_capped(llm, monkeypatch):
+    waits: list[float] = []
+
+    async def fake_sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(common.asyncio, "sleep", fake_sleep)
+    llm.queue("POST", "/v1/chat/completions", "wait", status=429, headers={"Retry-After": "86400"})
+    llm.queue("POST", "/v1/chat/completions", chat_response('{"score": 1, "label": "a"}'))
+
+    await make("local", f"{llm.url}/v1").complete_json(SYSTEM, USER, SCHEMA)
+
+    assert waits == [MAX_RETRY_WAIT_S]
+
+
+# ---------------------------------------------------------------- usage accounting
+
+
+def with_usage(response: dict, **usage: int) -> dict:
+    return {**response, "usage": usage}
+
+
+async def test_chat_usage_accumulates_and_counts_searched_requests(llm):
+    reply = chat_response('{"score": 1, "label": "a"}')
+    for _ in range(3):
+        llm.queue(
+            "POST", "/api/v1/chat/completions", with_usage(reply, prompt_tokens=100, completion_tokens=10)
+        )
+    provider = make("venice", f"{llm.url}/api/v1", api_key="k", web_search=True)
+    assert provider.usage == {"calls": 0, "input_tokens": 0, "output_tokens": 0, "web_search_calls": 0}
+
+    await provider.complete_json(SYSTEM, USER, SCHEMA)
+    await provider.complete_json(SYSTEM, USER, SCHEMA)
+    await provider.complete_json(SYSTEM, USER, SCHEMA, web_search=True)
+
+    assert provider.usage == {"calls": 3, "input_tokens": 300, "output_tokens": 30, "web_search_calls": 1}
+
+
+async def test_usage_tolerates_missing_or_malformed_usage(llm):
+    llm.queue("POST", "/v1/chat/completions", chat_response('{"score": 1, "label": "a"}'))
+    llm.queue(
+        "POST",
+        "/v1/chat/completions",
+        with_usage(chat_response('{"score": 1, "label": "a"}'), prompt_tokens="many", completion_tokens=None),
+    )
+    provider = make("local", f"{llm.url}/v1")
+
+    await provider.complete_json(SYSTEM, USER, SCHEMA)
+    await provider.complete_json(SYSTEM, USER, SCHEMA)
+
+    assert provider.usage == {"calls": 2, "input_tokens": 0, "output_tokens": 0, "web_search_calls": 0}
+
+
+async def test_anthropic_usage_counts_agent_search_requests(llm):
+    text = anthropic_response([{"type": "text", "text": "done"}])
+    llm.queue("POST", "/v1/messages", with_usage(text, input_tokens=50, output_tokens=5))
+    provider = make("anthropic", f"{llm.url}/v1", api_key="k", web_search=True)
+
+    await provider.run_agent(AGENT_SYSTEM, AGENT_USER, [])
+
+    assert provider.usage == {"calls": 1, "input_tokens": 50, "output_tokens": 5, "web_search_calls": 1}
+
+
+async def test_openai_responses_usage(llm):
+    reply = with_usage(
+        responses_response([responses_message('{"score": 5, "label": "r"}')]),
+        input_tokens=40,
+        output_tokens=4,
+    )
+    llm.queue("POST", "/v1/responses", reply)
+    provider = make("openai", f"{llm.url}/v1", api_key="k", web_search=True)
+
+    await provider.complete_json(SYSTEM, USER, SCHEMA, web_search=True)
+
+    assert provider.usage == {"calls": 1, "input_tokens": 40, "output_tokens": 4, "web_search_calls": 0}

@@ -1,12 +1,22 @@
 import asyncio
 
+import httpx
 import pytest
 from sqlalchemy import func, select
 
 from roleradar import db
 from roleradar.ai.providers.base import LLMProvider, ProviderConfig
+from roleradar.ai.providers.common import ProviderHTTPError, check_response
 from roleradar.models import Job, Ranking, Resume, Verdict
-from roleradar.ranking import RankingError, coerce_ranking, profile_hash, rank_job, rank_many
+from roleradar.ranking import (
+    MAX_CONSECUTIVE_FAILURES,
+    RankingAborted,
+    RankingError,
+    coerce_ranking,
+    profile_hash,
+    rank_job,
+    rank_many,
+)
 from roleradar.ranking.prompt import MAX_RESUME_CHARS, RANKING_SCHEMA, SYSTEM_PROMPT, build_user_prompt
 from roleradar.resumes import content_hash
 
@@ -340,3 +350,57 @@ async def test_rank_failure_logs_one_warning_with_identifiers(db_session, tradin
         "RankingError: RuntimeError: provider exploded",
     ):
         assert expected in message
+
+
+def http_error(status: int, text: str) -> ProviderHTTPError:
+    with pytest.raises(ProviderHTTPError) as caught:
+        check_response(httpx.Response(status, text=text))
+    return caught.value
+
+
+class ScriptedProvider(FakeProvider):
+    """Succeeds like FakeProvider unless `failure_for(call_number)` returns an exception to raise."""
+
+    def __init__(self, failure_for, concurrency: int = 1):
+        super().__init__(concurrency=concurrency)
+        self.failure_for = failure_for
+
+    async def complete_json(self, system, user, json_schema):
+        number = len(self.calls) + 1
+        failure = self.failure_for(number)
+        if failure is not None:
+            self.calls.append((system, user))
+            await asyncio.sleep(0.01)
+            raise failure
+        return await super().complete_json(system, user, json_schema)
+
+
+async def test_out_of_credit_stops_the_run_after_a_handful_of_calls(db_session, trading):
+    jobs = [await add_job(db_session, title=f"Engineer {n}", n=n) for n in range(50)]
+    out_of_credit = http_error(402, '{"error":"Insufficient USD or Diem balance to complete request"}')
+    provider = ScriptedProvider(lambda n: out_of_credit if n >= 3 else None, concurrency=2)
+    reported: list[bool] = []
+
+    async def on_progress(ok: bool, job: Job, error: str | None) -> None:
+        reported.append(ok)
+
+    with pytest.raises(RankingAborted, match="insufficient balance"):
+        await rank_many(db.sessionmaker(), provider, trading, jobs, 250_000, on_progress)
+
+    assert len(provider.calls) <= 4
+    assert len(reported) == len(provider.calls)
+    assert await count_rankings(db_session) >= 2
+
+
+async def test_consecutive_failures_abort_but_a_success_resets_the_streak(db_session, trading):
+    jobs = [await add_job(db_session, title=f"Engineer {n}", n=n) for n in range(50)]
+    server_error = http_error(500, "boom")
+    streak = MAX_CONSECUTIVE_FAILURES - 1
+    flaky = ScriptedProvider(lambda n: server_error if n % (streak + 1) != 0 else None)
+    assert len(await rank_many(db.sessionmaker(), flaky, trading, jobs[:30], 250_000)) == 3
+
+    broken = ScriptedProvider(lambda n: server_error)
+    with pytest.raises(RankingAborted, match=f"{MAX_CONSECUTIVE_FAILURES} consecutive"):
+        await rank_many(db.sessionmaker(), broken, trading, jobs[30:], 250_000)
+
+    assert len(broken.calls) == MAX_CONSECUTIVE_FAILURES

@@ -322,6 +322,7 @@ class AppSettingsOut(BaseModel):
     ]
     prefilter_require_engineering: bool = True
     discovery_enabled: bool = True
+    discovery_interval_hours: int = Field(default=24, ge=0)
     max_rank_per_sync: int = 200
     notify_min_fit: int | None = Field(default=80, ge=0, le=100)
 

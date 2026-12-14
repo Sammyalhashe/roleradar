@@ -9,9 +9,9 @@ from roleradar.ai.providers.common import (
     Message,
     ProviderError,
     call_tool,
-    check_response,
     failed_test,
     get_status,
+    post_json,
 )
 from roleradar.schemas import ConnectionTestResult
 
@@ -36,11 +36,17 @@ class AnthropicProvider(BaseProvider):
             "max_tokens": int(self.config.extra.get("max_tokens", 4096)),
             **payload,
         }
-        return check_response(
-            await client.post(f"{self.base_url}/messages", json=body, headers=self._headers())
+        data = await post_json(
+            client, f"{self.base_url}/messages", body, self._headers(), self.provider_label
         )
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        searched = any(str(t.get("type", "")).startswith("web_search") for t in payload.get("tools") or [])
+        self.record_usage(usage.get("input_tokens"), usage.get("output_tokens"), searched)
+        return data
 
-    async def _complete_text(self, system: str, messages: list[Message], json_schema: dict[str, Any]) -> str:
+    async def _complete_text(
+        self, system: str, messages: list[Message], json_schema: dict[str, Any], web_search: bool
+    ) -> str:
         payload = {
             "system": system,
             "messages": messages,

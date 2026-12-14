@@ -77,8 +77,10 @@ class CLIProvider(BaseProvider):
             return ConnectionTestResult(ok=False, message=str(e))
         return ConnectionTestResult(ok=True, message=f"{binary}: {version[:200]}")
 
-    async def _complete_text(self, system: str, messages: list[Message], json_schema: dict[str, Any]) -> str:
-        return await self._prompt(_flatten(system, messages))
+    async def _complete_text(
+        self, system: str, messages: list[Message], json_schema: dict[str, Any], web_search: bool
+    ) -> str:
+        return await self._prompt(_flatten(system, messages), web_search)
 
     async def _agent_loop(self, system: str, user: str, tools: list[Tool], max_steps: int) -> AgentResult:
         unavailable = "\n".join(f"- {t.name}: {t.description}" for t in tools)
@@ -89,17 +91,19 @@ class CLIProvider(BaseProvider):
             else ""
         )
         return AgentResult(
-            text=await self._prompt(_flatten(system + note, [{"role": "user", "content": user}]))
+            text=await self._prompt(
+                _flatten(system + note, [{"role": "user", "content": user}]), self.config.web_search
+            )
         )
 
-    async def _prompt(self, prompt: str) -> str:
+    async def _prompt(self, prompt: str, web_search: bool) -> str:
         raise NotImplementedError
 
 
 class ClaudeCLIProvider(CLIProvider):
     short_name = "claude"
 
-    def build_args(self, prompt: str) -> list[str]:
+    def build_args(self, prompt: str, web_search: bool) -> list[str]:
         tools = ["--allowedTools", "WebSearch,WebFetch", "--tools", "WebSearch,WebFetch"]
         return [
             "-p",
@@ -108,17 +112,19 @@ class ClaudeCLIProvider(CLIProvider):
             "json",
             "--no-session-persistence",
             *self._model_args(),
-            *(tools if self.config.web_search else ["--tools", ""]),
+            *(tools if web_search else ["--tools", ""]),
         ]
 
-    async def _prompt(self, prompt: str) -> str:
-        out = await self._exec(self.build_args(prompt), self.config.timeout_s)
+    async def _prompt(self, prompt: str, web_search: bool) -> str:
+        out = await self._exec(self.build_args(prompt, web_search), self.config.timeout_s)
         try:
             data = json.loads(out)
         except json.JSONDecodeError as e:
             raise ProviderError(f"claude CLI returned non-JSON output: {out[:200]}") from e
         if isinstance(data, list):
             data = next((d for d in reversed(data) if isinstance(d, dict) and d.get("type") == "result"), {})
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        self.record_usage(usage.get("input_tokens"), usage.get("output_tokens"), web_search)
         if data.get("is_error") or "result" not in data:
             raise ProviderError(f"claude CLI reported an error: {str(data.get('result', data))[:300]}")
         return str(data["result"])
@@ -127,8 +133,8 @@ class ClaudeCLIProvider(CLIProvider):
 class CodexCLIProvider(CLIProvider):
     short_name = "codex"
 
-    def build_args(self, prompt: str) -> list[str]:
-        web = ["-c", 'web_search="live"'] if self.config.web_search else []
+    def build_args(self, prompt: str, web_search: bool) -> list[str]:
+        web = ["-c", 'web_search="live"'] if web_search else []
         return [
             "exec",
             "--json",
@@ -141,9 +147,9 @@ class CodexCLIProvider(CLIProvider):
             prompt,
         ]
 
-    async def _prompt(self, prompt: str) -> str:
-        out = await self._exec(self.build_args(prompt), self.config.timeout_s)
-        final, error = None, None
+    async def _prompt(self, prompt: str, web_search: bool) -> str:
+        out = await self._exec(self.build_args(prompt, web_search), self.config.timeout_s)
+        final, error, usage = None, None, {}
         for line in out.splitlines():
             try:
                 event = json.loads(line)
@@ -158,6 +164,9 @@ class CodexCLIProvider(CLIProvider):
                 final = msg.get("message", "")
             elif event.get("type") in ("error", "turn.failed"):
                 error = event.get("message") or (event.get("error") or {}).get("message")
+            elif event.get("type") == "turn.completed" and isinstance(event.get("usage"), dict):
+                usage = event["usage"]
+        self.record_usage(usage.get("input_tokens"), usage.get("output_tokens"), web_search)
         if final is None:
             raise ProviderError(f"codex CLI produced no agent message{f': {error}' if error else ''}")
         return final

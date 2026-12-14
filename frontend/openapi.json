@@ -1976,6 +1976,12 @@
             "title": "Discovery Enabled",
             "default": true
           },
+          "discovery_interval_hours": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Discovery Interval Hours",
+            "default": 24
+          },
           "max_rank_per_sync": {
             "type": "integer",
             "title": "Max Rank Per Sync",

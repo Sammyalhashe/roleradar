@@ -8,9 +8,9 @@ from roleradar.ai.providers.common import (
     ProviderError,
     ProviderHTTPError,
     call_tool,
-    check_response,
     failed_test,
     get_status,
+    post_json,
 )
 from roleradar.ai.providers.openai_compat import OpenAICompatProvider
 from roleradar.schemas import ConnectionTestResult
@@ -27,16 +27,23 @@ class OpenAIProvider(OpenAICompatProvider):
         return self.config.extra.get("api_mode", "responses") == "chat"
 
     async def _respond(self, client: httpx.AsyncClient, payload: dict[str, Any]) -> dict[str, Any]:
-        resp = await client.post(
+        data = await post_json(
+            client,
             f"{self.base_url}/responses",
-            json={"model": self.config.model, **payload},
-            headers=self._headers(),
+            {"model": self.config.model, **payload},
+            self._headers(),
+            self.provider_label,
         )
-        return check_response(resp)
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        searched = any(t.get("type") == "web_search" for t in payload.get("tools") or [])
+        self.record_usage(usage.get("input_tokens"), usage.get("output_tokens"), searched)
+        return data
 
-    async def _complete_text(self, system: str, messages: list[Message], json_schema: dict[str, Any]) -> str:
+    async def _complete_text(
+        self, system: str, messages: list[Message], json_schema: dict[str, Any], web_search: bool
+    ) -> str:
         if self._use_chat:
-            return await super()._complete_text(system, messages, json_schema)
+            return await super()._complete_text(system, messages, json_schema, web_search)
         payload: dict[str, Any] = {"instructions": system, "input": messages}
         text_format = {
             "format": {"type": "json_schema", "name": "result", "schema": json_schema, "strict": False}

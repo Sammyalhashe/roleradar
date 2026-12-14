@@ -14,6 +14,7 @@ from pywebpush import WebPushException
 from sqlalchemy import select
 
 from roleradar import db, push
+from roleradar.ai.providers import ProviderConfig, build_provider
 from roleradar.api.deps import save_app_settings
 from roleradar.config import get_settings
 from roleradar.models import (
@@ -228,6 +229,10 @@ async def test_gone_subscription_is_deleted_and_other_errors_are_swallowed(clien
     assert endpoints == {"https://push.example/flaky"}
 
 
+def idle_provider():
+    return build_provider(ProviderConfig(type="local", model="m"))
+
+
 async def test_sync_survives_a_raising_sender(client, monkeypatch):
     async def fake_rank(*_args, **_kwargs):
         async with db.sessionmaker()() as s:
@@ -237,7 +242,7 @@ async def test_sync_survives_a_raising_sender(client, monkeypatch):
         raise RuntimeError("push service down")
 
     monkeypatch.setattr(orchestrator, "_rank", fake_rank)
-    monkeypatch.setattr(orchestrator, "build_provider", lambda config: object())
+    monkeypatch.setattr(orchestrator, "build_provider", lambda config: idle_provider())
     monkeypatch.setattr(push, "notify_new_matches", exploding)
     async with db.sessionmaker()() as s:
         s.add(Provider(type="openai", name="OA", model="m", is_active=True))
@@ -257,7 +262,7 @@ async def test_sync_does_not_push_when_notifications_are_off(client, monkeypatch
             await _ranked_job(s, "Strong", 90)
 
     monkeypatch.setattr(orchestrator, "_rank", fake_rank)
-    monkeypatch.setattr(orchestrator, "build_provider", lambda config: object())
+    monkeypatch.setattr(orchestrator, "build_provider", lambda config: idle_provider())
     async with db.sessionmaker()() as s:
         s.add(Provider(type="openai", name="OA", model="m", is_active=True))
         run = SyncRun(options={}, status="running", phase="queued", stats={}, log=[])
@@ -276,7 +281,7 @@ async def test_sync_sends_the_summary_push_after_ranking(client, monkeypatch, se
             await _ranked_job(s, "Strong", 90)
 
     monkeypatch.setattr(orchestrator, "_rank", fake_rank)
-    monkeypatch.setattr(orchestrator, "build_provider", lambda config: object())
+    monkeypatch.setattr(orchestrator, "build_provider", lambda config: idle_provider())
     async with db.sessionmaker()() as s:
         s.add(Provider(type="openai", name="OA", model="m", is_active=True))
         run = SyncRun(options={}, status="running", phase="queued", stats={}, log=[])

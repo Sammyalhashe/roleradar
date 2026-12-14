@@ -36,6 +36,7 @@ For the design, data model and internals, see [README.org](README.org).
 - [Scripts](#scripts)
 - [Configuration](#configuration)
 - [Configuring AI providers](#configuring-ai-providers)
+- [Costs](#costs)
 - [Interview prep](#interview-prep)
 - [Phone app (PWA) and notifications](#phone-app-pwa-and-notifications)
 - [Adding target companies](#adding-target-companies)
@@ -173,6 +174,7 @@ Settings stored in the database and edited under **AI Settings**:
 | Title prefilter                | Excludes titles that match the exclude patterns (interns, recruiters, sales and so on). |
 | Require engineering role       | Excludes titles that do not look like engineering roles. |
 | AI company discovery           | Turns the discovery phase on or off. |
+| AI discovery at most every (hours) | Skips discovery when it last succeeded more recently than this. Default `24`. `0` runs it on every sync. |
 
 ### How jobs are picked for ranking
 
@@ -212,9 +214,8 @@ Common fields:
 | Timeout (s)   | `120`   | Per-request timeout, 5 to 1800. |
 | Concurrency   | `4`     | Parallel LLM calls, 1 to 64. Lower it for a single local GPU. |
 
-Web search affects different calls depending on the type. On `openrouter`, `venice` and both CLI
-types it applies to every call, including ranking, which raises cost and latency. On `anthropic` and
-`openai` it applies only to the discovery agent.
+Web search is used only by discovery and by the interview-questions agent. Ranking, the concept
+checklist and the focus plan never search, even when the box is ticked. See [Costs](#costs).
 
 ### Test Connection, key masking and encryption
 
@@ -372,6 +373,32 @@ discovery agent. It is the way to get web search with `local` models.
 
 The agent's `fetch_page` tool refuses URLs that resolve to private or loopback addresses. The
 configured SearXNG host and port are exempt, so SearXNG can live on your LAN.
+
+## Costs
+
+What spends AI credits:
+
+- **Ranking** is one model call per job and resume pair, capped by **Max jobs ranked per sync** (default
+  `200` per resume). Each result is cached, so a job is paid for once until the resume, the comp baseline
+  or the posting changes. Ranking never uses web search.
+- **Discovery** is a web-search agent run once per resume. It is the most expensive call, so a sync skips
+  it when it last succeeded less than **AI discovery at most every (hours)** ago (default `24`; `0` runs
+  it every sync). The sync log then says `AI discovery skipped (last ran 3h ago)`.
+- **Interview prep** makes one call for the concept checklist, one search agent for reported questions
+  (and one plain call to tidy its notes) and one for the focus plan. Only the question agent searches.
+
+When a sync ends, in any status, its log ends with one line and `stats.ai_usage` holds the same numbers:
+
+```text
+AI usage: 412 calls (3 with web search), 3.1M input / 0.4M output tokens
+```
+
+The token counts are what the provider reported. There is no price table, because prices change per
+model. A call counts as "with web search" when it was sent with search switched on.
+
+If the provider rejects the key, reports no credit (HTTP 401, 402 or 403) or fails 10 calls in a row,
+the sync stops starting new calls and ends as `failed`. HTTP 429 responses are retried up to three times
+after the wait the provider asks for.
 
 ## Interview prep
 
@@ -894,7 +921,13 @@ WARNING roleradar.ranking: ranking failed resume_id=2 job_id=91 company='Acme' t
 WARNING roleradar.scrapers.builtin: builtin detail page failed url=https://builtin.com/job/... : 404
 INFO roleradar.scrapers.builtin: builtin BuiltInNYC (C++): 40 cards, 37 descriptions fetched, 3 failed
 INFO roleradar.sync.orchestrator: sync 12 finished status=succeeded stats={'ranked': 195, ...}
+INFO roleradar.sync.orchestrator: sync 12: AI usage: 412 calls (3 with web search), 3.1M input / 0.4M output tokens
+ERROR roleradar.sync.orchestrator: sync 13 failed: Ranking stopped: Venice: HTTP 402 insufficient balance (add credits at the provider) stats={...}
 ```
+
+`Ranking stopped` means the provider returned 401, 402 or 403, or 10 jobs in a row failed. There is one
+ERROR line and no traceback; rankings finished before the stop are kept. Top up or fix the key, then
+sync again.
 
 Failure messages are cut to 300 characters. The same sync log is also stored on the run and shown in
 the UI.

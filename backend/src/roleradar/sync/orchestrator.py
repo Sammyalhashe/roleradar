@@ -4,6 +4,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 from sqlalchemy import case, select, update
@@ -11,6 +12,7 @@ from sqlalchemy import case, select, update
 from roleradar import db, ingest, push, ranking
 from roleradar.ai import discovery
 from roleradar.ai.providers import LLMProvider, build_provider
+from roleradar.ai.providers.common import ProviderFatalError
 from roleradar.api.deps import active_provider_row, load_app_settings, provider_config
 from roleradar.api.resumes import refresh_from_source
 from roleradar.config import get_settings
@@ -36,6 +38,7 @@ RANK_ROUND = 25
 MIN_DESCRIPTION_CHARS = 200
 AI_DISCOVERED_CATEGORY = "AI Discovered"
 SEEDED_KEY = "watchlist_seeded"
+DISCOVERY_LAST_RUN_KEY = "discovery_last_run"
 
 _current: tuple[int, asyncio.Task] | None = None
 _background: set[asyncio.Task] = set()
@@ -46,13 +49,17 @@ class SyncAlreadyRunning(Exception):
     pass
 
 
+class SyncAborted(Exception):
+    """A failure with a message fit for the user; logged without a traceback."""
+
+
 class _Progress:
     """In-memory progress is authoritative; the DB row is a snapshot flushed by one writer at a time."""
 
     def __init__(self, run_id: int):
         self.run_id = run_id
         self.fields: dict = {}
-        self.stats: dict[str, int] = {}
+        self.stats: dict[str, Any] = {}
         self.log: list[str] = []
         self._flush_lock = asyncio.Lock()
         self._started = time.monotonic()
@@ -156,9 +163,54 @@ async def _verify_all() -> None:
         log.exception("watchlist verification failed")
 
 
+def usage_line(usage: dict[str, int]) -> str:
+    calls, searched = usage["calls"], usage["web_search_calls"]
+    tokens = (usage["input_tokens"], usage["output_tokens"])
+    scale, suffix = next(
+        ((size, unit) for size, unit in ((1_000_000, "M"), (1_000, "k")) if max(tokens) >= size), (1, "")
+    )
+    input_tokens, output_tokens = (f"{n / scale:.1f}{suffix}" if suffix else str(n) for n in tokens)
+    return (
+        f"AI usage: {calls} call{'' if calls == 1 else 's'}"
+        f"{f' ({searched} with web search)' if searched else ''}, "
+        f"{input_tokens} input / {output_tokens} output tokens"
+    )
+
+
+async def _finish(progress: _Progress, provider: LLMProvider | None, message: str, **fields) -> None:
+    """Close the run; the AI usage line goes last so it is the final entry of the visible log."""
+    if provider is None or not provider.usage["calls"]:
+        await progress.update(message, **fields)
+        return
+    progress.stats["ai_usage"] = dict(provider.usage)
+    await progress.update(message)
+    await progress.update(usage_line(provider.usage), **fields)
+
+
+async def _hours_since_discovery() -> float | None:
+    async with db.sessionmaker()() as session:
+        row = await session.get(AppSetting, DISCOVERY_LAST_RUN_KEY)
+    try:
+        return (datetime.now(UTC) - datetime.fromisoformat(row.value["at"])).total_seconds() / 3600
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+async def _record_discovery_run() -> None:
+    value = {"at": datetime.now(UTC).isoformat()}
+    async with db.sessionmaker()() as session:
+        row = await session.get(AppSetting, DISCOVERY_LAST_RUN_KEY)
+        if row is None:
+            session.add(AppSetting(key=DISCOVERY_LAST_RUN_KEY, value=value))
+        else:
+            row.value = value
+        await session.commit()
+
+
 async def _run(run_id: int, request: SyncRequest) -> None:
     progress = _Progress(run_id)
     run_started_at = datetime.now(UTC)
+    provider: LLMProvider | None = None
     log.info("sync %s started options=%s", run_id, request.model_dump())
     try:
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
@@ -173,8 +225,11 @@ async def _run(run_id: int, request: SyncRequest) -> None:
                 await _scrape(progress, client, app_settings, request.company_ids)
                 await _refilter(progress, app_settings)
             if request.discover and app_settings.discovery_enabled:
+                hours_ago = await _hours_since_discovery()
                 if provider is None:
                     await progress.update("AI discovery skipped: no active AI provider")
+                elif hours_ago is not None and hours_ago < app_settings.discovery_interval_hours:
+                    await progress.update(f"AI discovery skipped (last ran {int(hours_ago)}h ago)")
                 else:
                     await _discover(progress, client, provider, resumes, app_settings)
             if request.rank:
@@ -186,18 +241,34 @@ async def _run(run_id: int, request: SyncRequest) -> None:
                     )
 
         await _notify_new_matches(app_settings, run_started_at)
-        await progress.update(
-            "Sync complete", status="succeeded", phase="done", finished_at=datetime.now(UTC)
+        await _finish(
+            progress,
+            provider,
+            "Sync complete",
+            status="succeeded",
+            phase="done",
+            finished_at=datetime.now(UTC),
         )
         log.info("sync %s finished status=succeeded stats=%s", run_id, progress.stats)
     except asyncio.CancelledError:
-        await progress.update("Cancelled", status="cancelled", phase="done", finished_at=datetime.now(UTC))
+        await _finish(
+            progress, provider, "Cancelled", status="cancelled", phase="done", finished_at=datetime.now(UTC)
+        )
         log.info("sync %s finished status=cancelled stats=%s", run_id, progress.stats)
         raise
     except Exception as e:
-        log.exception("sync %s failed stats=%s", run_id, progress.stats)
-        await progress.update(
-            f"Failed: {e}", status="failed", phase="done", error=str(e), finished_at=datetime.now(UTC)
+        if isinstance(e, SyncAborted):
+            log.error("sync %s failed: %s stats=%s", run_id, e, progress.stats)
+        else:
+            log.exception("sync %s failed stats=%s", run_id, progress.stats)
+        await _finish(
+            progress,
+            provider,
+            f"Failed: {e}",
+            status="failed",
+            phase="done",
+            error=str(e),
+            finished_at=datetime.now(UTC),
         )
 
 
@@ -289,6 +360,7 @@ async def _refilter(progress: _Progress, app_settings: AppSettingsOut) -> None:
 
 async def _discover(progress, client, provider: LLMProvider, resumes: list[Resume], app_settings) -> None:
     await progress.update("AI discovery", phase="discovering", progress_done=0, progress_total=len(resumes))
+    succeeded = 0
     for i, resume in enumerate(resumes, start=1):
         try:
             async with db.sessionmaker()() as session:
@@ -298,10 +370,16 @@ async def _discover(progress, client, provider: LLMProvider, resumes: list[Resum
                 added_boards = await _apply_board_suggestions(session, result.board_suggestions)
             await progress.bump_stats(discovered_jobs=stats.inserted, discovered_boards=added_boards)
             message = f"[{resume.label}] discovered {stats.inserted} new roles, {added_boards} boards"
+            succeeded += 1
+        except ProviderFatalError as e:
+            await progress.bump_stats(discovery_errors=1)
+            raise SyncAborted(f"AI discovery stopped: {e}") from e
         except Exception as e:  # noqa: BLE001
             await progress.bump_stats(discovery_errors=1)
             message = f"[{resume.label}] discovery failed ({type(e).__name__}: {e})"
         await progress.update(message, progress_done=i)
+    if succeeded:
+        await _record_discovery_run()
 
 
 async def _apply_board_suggestions(session, suggestions: list[dict]) -> int:
@@ -460,7 +538,10 @@ async def _rank(progress, provider: LLMProvider, provider_type, model, resumes, 
                 await progress.bump_stats(**({"ranked": 1} if ok else {"rank_errors": 1}))
                 await progress.update(None if ok else f"[{_label}] {job.title}: {error}", progress_done=done)
 
-            await ranking.rank_many(
-                db.sessionmaker(), provider, resume, batch, app_settings.comp_baseline, on_progress
-            )
+            try:
+                await ranking.rank_many(
+                    db.sessionmaker(), provider, resume, batch, app_settings.comp_baseline, on_progress
+                )
+            except ranking.RankingAborted as e:
+                raise SyncAborted(f"Ranking stopped: {e.reason}") from e
             await progress.update(f"[{resume.label}] ranked {len(batch)} jobs")

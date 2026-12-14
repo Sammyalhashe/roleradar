@@ -58,17 +58,18 @@ def shims(tmp_path, monkeypatch):
     get_settings.cache_clear()
 
 
-def claude_result(result: str, is_error: bool = False) -> str:
-    return json.dumps({"type": "result", "subtype": "success", "is_error": is_error, "result": result})
+def claude_result(result: str, is_error: bool = False, usage: dict | None = None) -> str:
+    data = {"type": "result", "subtype": "success", "is_error": is_error, "result": result}
+    return json.dumps({**data, "usage": usage} if usage else data)
 
 
-def codex_events(*texts: str) -> str:
+def codex_events(*texts: str, usage: dict | None = None) -> str:
     events = [{"type": "thread.started", "thread_id": "t1"}, {"type": "turn.started"}]
     events += [
         {"type": "item.completed", "item": {"id": f"i{n}", "type": "agent_message", "text": t}}
         for n, t in enumerate(texts)
     ]
-    events.append({"type": "turn.completed", "usage": {}})
+    events.append({"type": "turn.completed", "usage": usage or {}})
     return "\n".join(json.dumps(e) for e in events) + "\n"
 
 
@@ -135,7 +136,7 @@ async def test_claude_repair_round_trip_and_error(shims):
 async def test_codex_argv_and_jsonl_parsing(shims):
     shims.outputs(codex_events("thinking...", '{"score": 64}'))
     provider = cli("codex_cli", model="gpt-5-codex", web_search=True)
-    assert await provider.complete_json("SYS", "USER", SCHEMA) == {"score": 64}
+    assert await provider.complete_json("SYS", "USER", SCHEMA, web_search=True) == {"score": 64}
     [call] = shims.calls()
     assert call["bin"] == "codex"
     assert call["argv"][:-1] == [
@@ -219,3 +220,35 @@ def test_availability_gating(shims, tmp_path, monkeypatch):
     missing = infos("claude,codex")
     assert not missing["claude_cli"].available and "not found" in missing["claude_cli"].unavailable_reason
     assert infos("claude")["local"].available
+
+
+async def test_cli_search_tools_need_both_the_flag_and_the_request(shims):
+    shims.outputs(claude_result('{"score": 1}'), codex_events('{"score": 1}'))
+    claude = cli("claude_cli", web_search=True)
+    await claude.complete_json("SYS", "USER", SCHEMA)
+    assert shims.calls()[0]["argv"][-2:] == ["--tools", ""]
+    assert "WebSearch,WebFetch" not in shims.calls()[0]["argv"]
+
+    codex = cli("codex_cli", web_search=True)
+    await codex.complete_json("SYS", "USER", SCHEMA)
+    assert 'web_search="live"' not in shims.calls()[1]["argv"]
+
+
+async def test_claude_usage_is_recorded_and_searched_calls_counted(shims):
+    usage = {"input_tokens": 120, "output_tokens": 12, "cache_read_input_tokens": 5}
+    shims.outputs(claude_result('{"score": 1}', usage=usage), claude_result("answer"))
+    provider = cli("claude_cli", web_search=True)
+
+    await provider.complete_json("SYS", "USER", SCHEMA)
+    await provider.run_agent("SYS", "USER", [])
+
+    assert provider.usage == {"calls": 2, "input_tokens": 120, "output_tokens": 12, "web_search_calls": 1}
+
+
+async def test_codex_usage_from_turn_completed(shims):
+    shims.outputs(codex_events('{"score": 1}', usage={"input_tokens": 90, "output_tokens": 9}))
+    provider = cli("codex_cli")
+
+    await provider.complete_json("SYS", "USER", SCHEMA)
+
+    assert provider.usage == {"calls": 1, "input_tokens": 90, "output_tokens": 9, "web_search_calls": 0}

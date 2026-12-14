@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from roleradar.ai.providers import LLMProvider
-from roleradar.ai.providers.common import parse_checked
+from roleradar.ai.providers.common import ProviderFatalError, parse_checked
 from roleradar.ai.tools import build_tools
 from roleradar.models import Job, Provider, ProviderType, Resume
 from roleradar.prep.leetcode import company_problems
@@ -122,6 +122,7 @@ async def _questions(
             "Drop any question that has no source URL.",
             agent.text,
             QUESTIONS_SCHEMA,
+            web_search=True,
         )
     return filter_questions(data.get("questions"), agent.citations)
 
@@ -135,16 +136,23 @@ async def build_pack(
 ) -> Pack:
     pack = Pack()
     failures: list[bool] = []
+    fatal_reported = False
 
     async def section(name: str, work: Awaitable[T]) -> T | None:
+        nonlocal fatal_reported
         try:
             result = await work
             failures.append(False)
             return result
         except Exception as e:  # noqa: BLE001 - one source failing must not sink the others
             log.warning("interview prep %s failed for job %s: %s", name, job.id, e)
-            pack.notes.append(f"{name} failed: {e}")
             failures.append(True)
+            if isinstance(e, ProviderFatalError):
+                if not fatal_reported:
+                    pack.notes.append(f"AI provider error: {e}")
+                fatal_reported = True
+            else:
+                pack.notes.append(f"{name} failed: {e}")
             return None
 
     work = {"leetcode": section("LeetCode lists", company_problems(client, job.company_name))}

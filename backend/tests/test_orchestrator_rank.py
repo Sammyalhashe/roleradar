@@ -5,10 +5,12 @@ import httpx
 import pytest
 
 from roleradar import db
-from roleradar.ai.providers.base import LLMProvider, ProviderConfig
+from roleradar.ai.providers.base import AgentResult, LLMProvider, ProviderConfig
+from roleradar.ai.providers.common import ProviderHTTPError, check_response
+from roleradar.api.deps import save_app_settings
 from roleradar.config import get_settings
-from roleradar.models import Company, Job, Resume, SyncRun
-from roleradar.schemas import AppSettingsOut, SyncRunOut
+from roleradar.models import AppSetting, Company, Job, Provider, Resume, SyncRun
+from roleradar.schemas import AppSettingsOut, SyncRequest, SyncRunOut
 from roleradar.sync import orchestrator
 
 LONG_DESCRIPTION = "Build low-latency trading systems in C++ and own them end to end. " * 5
@@ -18,6 +20,7 @@ class RecordingProvider(LLMProvider):
     def __init__(self):
         super().__init__(ProviderConfig(type="local", model="m", concurrency=1))
         self.ranked: list[tuple[str, str]] = []
+        self.discoveries = 0
 
     async def test_connection(self):
         raise NotImplementedError
@@ -265,3 +268,149 @@ async def test_interleaving_keeps_tier_order_and_groups_aggregator_jobs_by_name(
         picked = await orchestrator._jobs_needing_rank(s, resume, "local", "m", 250_000, 10)
 
     assert [j.title for j in picked] == ["zed", "hn-x1", "hn-y1", "hn-x2"]
+
+
+class MeteredProvider(RecordingProvider):
+    """Records fixed usage per call; optionally rejects every ranking call like an empty account."""
+
+    def __init__(self, reject_with: ProviderHTTPError | None = None):
+        super().__init__()
+        self.reject_with = reject_with
+
+    async def complete_json(self, system, user, json_schema):
+        self.record_usage(1000, 100)
+        if self.reject_with:
+            raise self.reject_with
+        return await super().complete_json(system, user, json_schema)
+
+    async def run_agent(self, system, user, tools, max_steps=8):
+        self.discoveries += 1
+        self.record_usage(5000, 500, web_search=True)
+        return AgentResult(text='{"roles": [], "boards": []}')
+
+
+def payment_required() -> ProviderHTTPError:
+    with pytest.raises(ProviderHTTPError) as caught:
+        check_response(httpx.Response(402, text='{"error":"Insufficient USD or Diem balance"}'))
+    return caught.value
+
+
+async def run_sync(monkeypatch, provider, **options) -> SyncRun:
+    async with db.sessionmaker()() as s:
+        if await s.get(Provider, 1) is None:
+            s.add(Provider(id=1, type="local", name="p", model="m", web_search=True, is_active=True))
+            await s.commit()
+    monkeypatch.setattr(orchestrator, "build_provider", lambda config: provider)
+    progress = await _progress()
+    request = SyncRequest(**{"scrape": False, "discover": False, "rank": False, **options})
+    await orchestrator._run(progress.run_id, request)
+    async with db.sessionmaker()() as s:
+        return await s.get(SyncRun, progress.run_id)
+
+
+async def test_out_of_credit_fails_the_sync_with_one_clear_error(engine, monkeypatch, caplog):
+    await add_resume("A")
+    for n in range(40):
+        await add_job(f"job {n:02}")
+    provider = MeteredProvider(reject_with=payment_required())
+
+    with caplog.at_level("WARNING", logger="roleradar"):
+        run = await run_sync(monkeypatch, provider, rank=True)
+
+    assert run.status == "failed" and run.phase == "done"
+    assert run.error.startswith("Ranking stopped: ") and "insufficient balance" in run.error
+    assert provider.usage["calls"] <= 5
+    [error_record] = [r for r in caplog.records if r.levelno >= 40]
+    assert "insufficient balance" in error_record.getMessage() and error_record.exc_info is None
+    assert run.stats["ai_usage"]["calls"] == provider.usage["calls"]
+
+
+async def test_second_back_to_back_sync_skips_discovery(engine, monkeypatch):
+    await add_resume("A")
+    provider = MeteredProvider()
+
+    first = await run_sync(monkeypatch, provider, discover=True)
+    second = await run_sync(monkeypatch, provider, discover=True)
+
+    assert provider.discoveries == 1
+    assert first.status == second.status == "succeeded"
+    assert any("AI discovery skipped (last ran 0h ago)" in line for line in second.log)
+    assert not any("skipped" in line for line in first.log)
+
+
+async def test_discovery_runs_again_once_the_interval_has_passed(engine, monkeypatch):
+    await add_resume("A")
+    provider = MeteredProvider()
+    stale = datetime.now(UTC) - timedelta(hours=25)
+    async with db.sessionmaker()() as s:
+        s.add(AppSetting(key=orchestrator.DISCOVERY_LAST_RUN_KEY, value={"at": stale.isoformat()}))
+        await s.commit()
+    await run_sync(monkeypatch, provider, discover=True)
+    assert provider.discoveries == 1
+
+    recent = datetime.now(UTC) - timedelta(hours=3)
+    async with db.sessionmaker()() as s:
+        row = await s.get(AppSetting, orchestrator.DISCOVERY_LAST_RUN_KEY)
+        row.value = {"at": recent.isoformat()}
+        await s.commit()
+    skipped = await run_sync(monkeypatch, provider, discover=True)
+    assert provider.discoveries == 1
+    assert any("AI discovery skipped (last ran 3h ago)" in line for line in skipped.log)
+
+    async with db.sessionmaker()() as s:
+        await save_app_settings(s, AppSettingsOut(discovery_interval_hours=0))
+    await run_sync(monkeypatch, provider, discover=True)
+    assert provider.discoveries == 2
+
+
+async def test_failed_discovery_does_not_start_the_interval(engine, monkeypatch):
+    await add_resume("A")
+    provider = MeteredProvider()
+
+    async def broken_agent(system, user, tools, max_steps=8):
+        raise RuntimeError("nope")
+
+    monkeypatch.setattr(provider, "run_agent", broken_agent)
+    await run_sync(monkeypatch, provider, discover=True)
+
+    async with db.sessionmaker()() as s:
+        assert await s.get(AppSetting, orchestrator.DISCOVERY_LAST_RUN_KEY) is None
+
+
+async def test_sync_reports_ai_usage_as_stats_and_final_log_line(engine, monkeypatch):
+    await add_resume("A")
+    await add_job("only job")
+    provider = MeteredProvider()
+
+    run = await run_sync(monkeypatch, provider, discover=True, rank=True)
+
+    assert run.status == "succeeded"
+    assert run.stats["ai_usage"] == {
+        "calls": 2,
+        "input_tokens": 6000,
+        "output_tokens": 600,
+        "web_search_calls": 1,
+    }
+    assert run.log[-1].endswith("AI usage: 2 calls (1 with web search), 6.0k input / 0.6k output tokens")
+    assert run.stats["ranked"] == 1
+
+
+async def test_sync_without_ai_calls_logs_no_usage_line(engine, monkeypatch):
+    await add_resume("A")
+
+    run = await run_sync(monkeypatch, MeteredProvider())
+
+    assert "ai_usage" not in run.stats and not any("AI usage" in line for line in run.log)
+    assert run.log[-1].endswith("Sync complete")
+
+
+def test_usage_line_formats_counts_compactly():
+    usage = {"calls": 412, "web_search_calls": 3, "input_tokens": 3_100_000, "output_tokens": 400_000}
+    assert (
+        orchestrator.usage_line(usage)
+        == "AI usage: 412 calls (3 with web search), 3.1M input / 0.4M output tokens"
+    )
+    plain = {"calls": 1, "web_search_calls": 0, "input_tokens": 999, "output_tokens": 12}
+    assert orchestrator.usage_line(plain) == "AI usage: 1 call, 999 input / 12 output tokens"
+    mixed = {"calls": 1, "web_search_calls": 0, "input_tokens": 999, "output_tokens": 12_300}
+    assert orchestrator.usage_line(mixed) == "AI usage: 1 call, 1.0k input / 12.3k output tokens"

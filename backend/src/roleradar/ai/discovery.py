@@ -116,6 +116,7 @@ async def discover(
             "Convert these job-discovery notes into the required JSON. Drop anything without a URL.",
             agent.text,
             DISCOVERY_SCHEMA,
+            web_search=True,
         )
     return DiscoveryResult(
         postings=_postings(data.get("roles"), resume),

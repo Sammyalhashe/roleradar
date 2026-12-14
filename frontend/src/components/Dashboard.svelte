@@ -57,7 +57,12 @@
         class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded border border-amber-400 bg-amber-50 px-3 py-1.5 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
       >
         <span>Rankings stale for {staleCount} job{staleCount === 1 ? '' : 's'} — this resume changed since they were scored.</span>
-        <button class="btn-primary" disabled={startSync.isPending} onclick={() => rerank(activeResume.id)}>Re-rank</button>
+        <span class="flex items-center gap-2">
+          {#if startSync.error}
+            <span class="font-mono text-xs text-red-600 dark:text-red-400" role="alert" data-testid="rerank-error">{startSync.error.message}</span>
+          {/if}
+          <button class="btn-primary" disabled={startSync.isPending} onclick={() => rerank(activeResume.id)}>Re-rank</button>
+        </span>
       </div>
     {/if}
     {#key activeResume.id}

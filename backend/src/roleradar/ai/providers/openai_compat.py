@@ -9,9 +9,9 @@ from roleradar.ai.providers.common import (
     ProviderError,
     ProviderHTTPError,
     call_tool,
-    check_response,
     failed_test,
     get_status,
+    post_json,
 )
 from roleradar.schemas import ConnectionTestResult
 
@@ -22,6 +22,7 @@ class OpenAICompatProvider(BaseProvider):
     """Chat Completions client shared by local servers, OpenRouter, Venice and the OpenAI chat fallback."""
 
     default_json_mode = "json_object"
+    native_web_search = False
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -29,10 +30,10 @@ class OpenAICompatProvider(BaseProvider):
             headers["Authorization"] = f"Bearer {self.config.api_key}"
         return headers
 
-    def _model(self) -> str:
+    def _model(self, web_search: bool) -> str:
         return self.config.model
 
-    def _extra_body(self) -> dict[str, Any]:
+    def _extra_body(self, web_search: bool) -> dict[str, Any]:
         return {}
 
     def _response_format(self, schema: dict[str, Any]) -> dict[str, Any] | None:
@@ -44,23 +45,36 @@ class OpenAICompatProvider(BaseProvider):
         return None
 
     async def _chat(
-        self, client: httpx.AsyncClient, messages: list[Message], **fields: Any
+        self, client: httpx.AsyncClient, messages: list[Message], web_search: bool, **fields: Any
     ) -> dict[str, Any]:
-        payload = {"model": self._model(), "messages": messages, **self._extra_body(), **fields}
-        resp = await client.post(f"{self.base_url}/chat/completions", json=payload, headers=self._headers())
-        return check_response(resp)
+        payload = {
+            "model": self._model(web_search),
+            "messages": messages,
+            **self._extra_body(web_search),
+            **fields,
+        }
+        data = await post_json(
+            client, f"{self.base_url}/chat/completions", payload, self._headers(), self.provider_label
+        )
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        self.record_usage(
+            usage.get("prompt_tokens"), usage.get("completion_tokens"), web_search and self.native_web_search
+        )
+        return data
 
-    async def _complete_text(self, system: str, messages: list[Message], json_schema: dict[str, Any]) -> str:
+    async def _complete_text(
+        self, system: str, messages: list[Message], json_schema: dict[str, Any], web_search: bool
+    ) -> str:
         chat_messages = [{"role": "system", "content": system}, *messages]
         response_format = self._response_format(json_schema)
         async with self._client() as client:
             try:
                 fields = {"response_format": response_format} if response_format else {}
-                data = await self._chat(client, chat_messages, **fields)
+                data = await self._chat(client, chat_messages, web_search, **fields)
             except ProviderHTTPError as e:
                 if response_format is None or e.status not in _UNSUPPORTED_FORMAT_STATUSES:
                     raise
-                data = await self._chat(client, chat_messages)
+                data = await self._chat(client, chat_messages, web_search)
         return _first_message(data).get("content") or ""
 
     async def _agent_loop(self, system: str, user: str, tools: list[Tool], max_steps: int) -> AgentResult:
@@ -80,7 +94,7 @@ class OpenAICompatProvider(BaseProvider):
                 fields: dict[str, Any] = {"tools": specs} if specs else {}
                 if specs and step == max_steps - 1:
                     fields["tool_choice"] = "none"
-                message = _first_message(await self._chat(client, messages, **fields))
+                message = _first_message(await self._chat(client, messages, self.config.web_search, **fields))
                 citations += _citations(message)
                 calls = message.get("tool_calls") or []
                 if not calls:

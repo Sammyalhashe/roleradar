@@ -11,6 +11,7 @@ ONLINE_SUFFIX = ":online"
 
 class OpenRouterProvider(OpenAICompatProvider):
     default_base_url = "https://openrouter.ai/api/v1"
+    native_web_search = True
 
     @property
     def _web_mode(self) -> str:
@@ -23,14 +24,14 @@ class OpenRouterProvider(OpenAICompatProvider):
             "X-Title": "RoleRadar",
         }
 
-    def _model(self) -> str:
+    def _model(self, web_search: bool) -> str:
         model = self.config.model
-        if self.config.web_search and self._web_mode == "suffix" and not model.endswith(ONLINE_SUFFIX):
+        if web_search and self._web_mode == "suffix" and not model.endswith(ONLINE_SUFFIX):
             return model + ONLINE_SUFFIX
         return model
 
-    def _extra_body(self) -> dict[str, Any]:
-        if self.config.web_search and self._web_mode == "plugin":
+    def _extra_body(self, web_search: bool) -> dict[str, Any]:
+        if web_search and self._web_mode == "plugin":
             return {"plugins": [{"id": "web"}]}
         return {}
 

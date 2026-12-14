@@ -278,13 +278,14 @@ async def test_discover_runs_tool_loop_and_drops_malformed(web, connectors):
 class ScriptedProvider(LLMProvider):
     def __init__(self, agent_text: str, repaired: dict):
         super().__init__(ProviderConfig(type="local", model="m"))
-        self.agent_text, self.repaired, self.json_calls = agent_text, repaired, []
+        self.agent_text, self.repaired, self.json_calls, self.search_flags = agent_text, repaired, [], []
 
     async def test_connection(self):
         raise NotImplementedError
 
-    async def complete_json(self, system, user, json_schema):
+    async def complete_json(self, system, user, json_schema, web_search=False):
         self.json_calls.append(user)
+        self.search_flags.append(web_search)
         return self.repaired
 
     async def run_agent(self, system, user, tools, max_steps=8):
@@ -297,4 +298,5 @@ async def test_discover_converts_prose_answer_via_complete_json():
     async with httpx.AsyncClient() as client:
         result = await discover(provider, make_resume(), [], AppSettingsOut(), client)
     assert provider.json_calls == ["I found B hiring an Eng at https://b.dev/jobs/1"]
+    assert provider.search_flags == [True]
     assert [p.url for p in result.postings] == ["https://b.dev/jobs/1"] and result.board_suggestions == []
