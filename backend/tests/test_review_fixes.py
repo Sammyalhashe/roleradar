@@ -77,10 +77,10 @@ async def test_retitle_colliding_with_another_row_does_not_roll_back_batch(db_se
 async def test_one_failing_posting_does_not_sink_the_batch(db_session, acme, monkeypatch):
     real_prefilter = upsert_mod.apply_prefilter
 
-    def flaky(title, description, settings):
-        if title == "Boom":
+    def flaky(job, settings):
+        if job.title == "Boom":
             raise RuntimeError("boom")
-        return real_prefilter(title, description, settings)
+        return real_prefilter(job, settings)
 
     monkeypatch.setattr(upsert_mod, "apply_prefilter", flaky)
     stats = await ingest(

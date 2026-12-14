@@ -104,7 +104,7 @@ async def _upsert_one(
     stats: UpsertStats,
 ) -> None:
     company_id, company_name = owner or (await _find_company_id(session, job.company_name), job.company_name)
-    passed, reason = apply_prefilter(job.title, job.description, settings)
+    passed, reason = apply_prefilter(job, settings)
     existing, matched_by_url = await _find_existing(session, job, company_id)
 
     if existing is None:

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 from roleradar.config import get_settings
 from roleradar.models import JobStatusValue, ProviderType, Verdict, WorkMode
@@ -181,6 +181,8 @@ class PrepOut(BaseModel):
 class JobList(BaseModel):
     resume_id: int
     total: int
+    ranked: int
+    pool: int
     items: list[JobRow]
 
 
@@ -207,6 +209,9 @@ class ResumeRanking(BaseModel):
     ranking: RankingOut | None
 
 
+CompanyPriority = Literal["high", "normal", "low"]
+
+
 class CompanyOut(ORM):
     id: int
     name: str
@@ -215,11 +220,17 @@ class CompanyOut(ORM):
     slug: str | None
     careers_url: str | None
     enabled: bool
+    priority: CompanyPriority = "normal"
     verify_status: str
     verify_note: str | None
     last_verified_at: datetime | None
     last_scraped_at: datetime | None
     job_count: int = 0
+
+    @field_validator("priority", mode="before")
+    @classmethod
+    def _null_priority_is_normal(cls, value: str | None) -> str:
+        return value or "normal"
 
 
 class CompanyCreate(BaseModel):
@@ -229,6 +240,7 @@ class CompanyCreate(BaseModel):
     slug: str | None = None
     careers_url: str | None = None
     enabled: bool = True
+    priority: CompanyPriority = "normal"
 
 
 class CompanyUpdate(BaseModel):
@@ -238,6 +250,7 @@ class CompanyUpdate(BaseModel):
     slug: str | None = None
     careers_url: str | None = None
     enabled: bool | None = None
+    priority: CompanyPriority | None = None
 
 
 class ProviderTypeInfo(BaseModel):
@@ -321,6 +334,7 @@ class AppSettingsOut(BaseModel):
         r"\bhr\b",
     ]
     prefilter_require_engineering: bool = True
+    prefilter_target_locations: list[str] = []
     discovery_enabled: bool = True
     discovery_interval_hours: int = Field(default=24, ge=0)
     max_rank_per_sync: int = 200

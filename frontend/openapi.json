@@ -664,6 +664,16 @@
             }
           },
           {
+            "name": "matches_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Matches Only"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -1971,6 +1981,14 @@
             "title": "Prefilter Require Engineering",
             "default": true
           },
+          "prefilter_target_locations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Prefilter Target Locations",
+            "default": []
+          },
           "discovery_enabled": {
             "type": "boolean",
             "title": "Discovery Enabled",
@@ -2184,6 +2202,16 @@
             "type": "boolean",
             "title": "Enabled",
             "default": true
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "normal",
+              "low"
+            ],
+            "title": "Priority",
+            "default": "normal"
           }
         },
         "type": "object",
@@ -2237,6 +2265,16 @@
           "enabled": {
             "type": "boolean",
             "title": "Enabled"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "normal",
+              "low"
+            ],
+            "title": "Priority",
+            "default": "normal"
           },
           "verify_status": {
             "type": "string",
@@ -2374,6 +2412,22 @@
               }
             ],
             "title": "Enabled"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "normal",
+                  "low"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
           }
         },
         "type": "object",
@@ -2655,6 +2709,14 @@
             "type": "integer",
             "title": "Total"
           },
+          "ranked": {
+            "type": "integer",
+            "title": "Ranked"
+          },
+          "pool": {
+            "type": "integer",
+            "title": "Pool"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/JobRow"
@@ -2667,6 +2729,8 @@
         "required": [
           "resume_id",
           "total",
+          "ranked",
+          "pool",
           "items"
         ],
         "title": "JobList"

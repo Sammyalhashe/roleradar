@@ -9,11 +9,19 @@
 
   let draft = $state<AppSettings | null>(null)
   let patternsText = $state('')
+  let locationsText = $state('')
+
+  const toLines = (text: string) =>
+    text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
 
   $effect(() => {
     if (settings.data && !draft) {
       draft = { ...settings.data }
       patternsText = (settings.data.prefilter_exclude_title_patterns ?? []).join('\n')
+      locationsText = (settings.data.prefilter_target_locations ?? []).join('\n')
     }
   })
 
@@ -22,10 +30,8 @@
       api.saveSettings({
         ...current,
         searxng_url: current.searxng_url?.trim() || null,
-        prefilter_exclude_title_patterns: patternsText
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean),
+        prefilter_exclude_title_patterns: toLines(patternsText),
+        prefilter_target_locations: toLines(locationsText),
       }),
     onSuccess: (saved) => client.setQueryData(queryKeys.settings, saved),
   }))
@@ -77,6 +83,10 @@
       <div class="col-span-2 max-md:col-span-1">
         <label class="label" for="set-patterns">Exclude title patterns (one per line)</label>
         <textarea id="set-patterns" class="input h-24 font-mono text-xs" bind:value={patternsText}></textarea>
+      </div>
+      <div class="col-span-2 max-md:col-span-1">
+        <label class="label" for="set-locations">Target locations (one per line, empty = any)</label>
+        <textarea id="set-locations" class="input h-20 font-mono text-xs" placeholder="new york&#10;toronto" bind:value={locationsText}></textarea>
       </div>
       <div class="col-span-2 flex items-center justify-end gap-2 max-md:col-span-1">
         {#if save.isSuccess}<span class="text-xs text-emerald-500">Saved.</span>{/if}

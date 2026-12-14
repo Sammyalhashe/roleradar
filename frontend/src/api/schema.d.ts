@@ -640,6 +640,11 @@ export interface components {
              */
             prefilter_require_engineering: boolean;
             /**
+             * Prefilter Target Locations
+             * @default []
+             */
+            prefilter_target_locations: string[];
+            /**
              * Discovery Enabled
              * @default true
              */
@@ -727,6 +732,12 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+            /**
+             * Priority
+             * @default normal
+             * @enum {string}
+             */
+            priority: "high" | "normal" | "low";
         };
         /** CompanyOut */
         CompanyOut: {
@@ -744,6 +755,12 @@ export interface components {
             careers_url: string | null;
             /** Enabled */
             enabled: boolean;
+            /**
+             * Priority
+             * @default normal
+             * @enum {string}
+             */
+            priority: "high" | "normal" | "low";
             /** Verify Status */
             verify_status: string;
             /** Verify Note */
@@ -772,6 +789,8 @@ export interface components {
             careers_url?: string | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Priority */
+            priority?: ("high" | "normal" | "low") | null;
         };
         /** ConnectionTestResult */
         ConnectionTestResult: {
@@ -863,6 +882,10 @@ export interface components {
             resume_id: number;
             /** Total */
             total: number;
+            /** Ranked */
+            ranked: number;
+            /** Pool */
+            pool: number;
             /** Items */
             items: components["schemas"]["JobRow"][];
         };
@@ -1811,6 +1834,7 @@ export interface operations {
                 include_excluded?: boolean;
                 location_scope?: "any" | "nyc_or_remote" | "nyc" | "remote";
                 ranked_only?: boolean;
+                matches_only?: boolean;
                 limit?: number;
                 offset?: number;
             };

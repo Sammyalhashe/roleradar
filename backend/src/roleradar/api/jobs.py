@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from roleradar import ranking
 from roleradar.api.deps import Session, active_provider_row, load_app_settings, require_active_provider
 from roleradar.api.resumes import get_resume_or_404
-from roleradar.models import Company, Job, JobStatus, JobStatusValue, Ranking, Resume, WorkMode
+from roleradar.models import Company, Job, JobStatus, JobStatusValue, Ranking, Resume, Verdict, WorkMode
 from roleradar.schemas import (
     JobCompare,
     JobDetail,
@@ -82,6 +82,10 @@ def _in_location_scope(row: JobRow, scope: str) -> bool:
     return {"any": True, "nyc_or_remote": is_remote or in_nyc, "nyc": in_nyc, "remote": is_remote}[scope]
 
 
+def _passes_prefilter(row: JobRow) -> bool:
+    return row.prefilter_passed or row.prefilter_override
+
+
 def _comp_key(row: JobRow) -> float:
     if row.ranking and row.ranking.comp_viability is not None:
         return row.ranking.comp_viability
@@ -100,11 +104,16 @@ def filter_and_sort(
     include_excluded: bool = False,
     location_scope: str = "any",
     ranked_only: bool = False,
+    matches_only: bool = False,
 ) -> list[JobRow]:
     def keep(r: JobRow) -> bool:
-        if not include_excluded and not (r.prefilter_passed or r.prefilter_override):
+        if not include_excluded and not _passes_prefilter(r):
             return False
         if status and r.status not in status:
+            return False
+        if not status and r.status == JobStatusValue.dismissed:
+            return False
+        if matches_only and (r.ranking is None or r.ranking.verdict == Verdict.skip):
             return False
         if work_mode and r.work_mode not in work_mode:
             return False
@@ -146,11 +155,13 @@ async def list_jobs_for_resume(
     include_excluded: bool = False,
     location_scope: Literal["any", "nyc_or_remote", "nyc", "remote"] = "any",
     ranked_only: bool = False,
+    matches_only: bool = False,
     limit: int = Query(default=500, le=5000),
     offset: int = 0,
 ) -> JobList:
     resume = await get_resume_or_404(session, resume_id)
     rows = [_to_row(*t) for t in await _rows_for_resume(session, resume)]
+    in_pool = [r for r in rows if _passes_prefilter(r) and r.status != JobStatusValue.dismissed]
     rows = filter_and_sort(
         rows,
         sort=sort,
@@ -162,8 +173,15 @@ async def list_jobs_for_resume(
         include_excluded=include_excluded,
         location_scope=location_scope,
         ranked_only=ranked_only,
+        matches_only=matches_only,
     )
-    return JobList(resume_id=resume_id, total=len(rows), items=rows[offset : offset + limit])
+    return JobList(
+        resume_id=resume_id,
+        total=len(rows),
+        ranked=sum(r.ranking is not None for r in in_pool),
+        pool=len(in_pool),
+        items=rows[offset : offset + limit],
+    )
 
 
 async def _detail(session: AsyncSession, resume: Resume, job_id: int) -> JobDetail:

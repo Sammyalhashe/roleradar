@@ -392,7 +392,7 @@ async def _refilter(progress: _Progress, app_settings: AppSettingsOut) -> None:
     async with db.sessionmaker()() as session:
         excluded = 0
         for job in (await session.execute(select(Job))).scalars():
-            passed, reason = ingest.apply_prefilter(job.title, job.description, app_settings)
+            passed, reason = ingest.apply_prefilter(job, app_settings)
             job.prefilter_passed, job.prefilter_reason = passed, reason
             excluded += not passed
         await session.commit()
@@ -501,10 +501,12 @@ async def _select_for_rank(
         JobStatus.resume_id == resume.id, JobStatus.status == JobStatusValue.dismissed
     )
     tier = case(
-        (Job.company_id.is_(None), 2),
-        (Company.ats_type.in_(AGGREGATOR_ATS_TYPES), 2),
-        (Company.category == AI_DISCOVERED_CATEGORY, 1),
-        else_=0,
+        (Job.company_id.is_(None), 3),
+        (Company.ats_type.in_(AGGREGATOR_ATS_TYPES), 3),
+        (Company.priority == "low", 4),
+        (Company.category == AI_DISCOVERED_CATEGORY, 2),
+        (Company.priority == "high", 0),
+        else_=1,
     ).label("tier")
     candidates = (
         await session.execute(
@@ -547,12 +549,12 @@ async def _rank(progress, provider: LLMProvider, provider_type, model, resumes, 
                 app_settings.max_rank_per_sync,
             )
             work.append((resume, selection.jobs))
+            tier_counts = " ".join(f"tier{tier}={count}" for tier, count in sorted(selection.tiers.items()))
             undescribed |= selection.undescribed_ids
             await progress.update(
                 f'rank selection resume={resume.id} "{resume.label}": {selection.eligible} eligible, '
                 f"{selection.already_ranked} already ranked, {len(selection.undescribed_ids)} skipped "
-                f"(no description), {len(selection.jobs)} selected (tier0={selection.tiers[0]} "
-                f"tier1={selection.tiers[1]} tier2={selection.tiers[2]}) "
+                f"(no description), {len(selection.jobs)} selected ({tier_counts}) "
                 f"provider={provider_type} model={model}"
             )
     if undescribed:

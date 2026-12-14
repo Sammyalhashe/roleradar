@@ -44,6 +44,14 @@ def settings() -> AppSettingsOut:
         ("$80 - $100 per hour", None, None),
         ("$80/hr - $100/hr", None, None),
         ("no pay info", None, None),
+        ("The estimated base salary range is 200,000 to 250,000 USD per year", 200000, 250000),
+        ("anticipated to be between $150,000 and $300,000, which is based on", 150000, 300000),
+        ("The annual base salary range for this position is $175,000 $225,000 depending on", 175000, 225000),
+        ("The Base Salary for this role is $250,000. This range is representative", 250000, 250000),
+        ("an anticipated base salary of $200,000 USD in New York or £150,000 GBP in London", 200000, 200000),
+        ("More than 20,000 organizations worldwide use it", None, None),
+        ("We raised $300,000,000 from investors", None, None),
+        ("401k retirement plan + $1,000 home office stipend", None, None),
     ],
 )
 def test_parse_salary(text, low, high):
@@ -114,16 +122,50 @@ def test_go_detection_is_conservative():
     assert "Go" not in ingest.normalize(raw(description="Go beyond expectations")).tech_keywords
 
 
+def posting(title: str, location: str = "New York, NY", **overrides):
+    return ingest.normalize(raw(title=title, location=location, **overrides))
+
+
 def test_prefilter(settings):
-    assert ingest.apply_prefilter("Senior C++ Engineer", "", settings) == (True, None)
-    passed, reason = ingest.apply_prefilter("Software Engineering Intern", "", settings)
+    assert ingest.apply_prefilter(posting("Senior C++ Engineer"), settings) == (True, None)
+    passed, reason = ingest.apply_prefilter(posting("Software Engineering Intern"), settings)
     assert not passed and "excluded" in reason
-    passed, reason = ingest.apply_prefilter("Office Manager", "", settings)
+    passed, reason = ingest.apply_prefilter(posting("Office Manager"), settings)
     assert not passed and "engineering" in reason
     relaxed = settings.model_copy(update={"prefilter_require_engineering": False})
-    assert ingest.apply_prefilter("Office Manager", "", relaxed)[0]
+    assert ingest.apply_prefilter(posting("Office Manager"), relaxed)[0]
     disabled = settings.model_copy(update={"prefilter_enabled": False})
-    assert ingest.apply_prefilter("Sales Intern", "", disabled)[0]
+    assert ingest.apply_prefilter(posting("Sales Intern"), disabled)[0]
+
+
+@pytest.fixture
+def nyc_only(settings) -> AppSettingsOut:
+    return settings.model_copy(update={"prefilter_target_locations": ["new york", "toronto"]})
+
+
+@pytest.mark.parametrize(
+    ("location", "overrides", "passes"),
+    [
+        ("New York, NY", {}, True),
+        ("TORONTO, ON", {}, True),
+        ("London, New York City", {}, True),
+        ("London, UK", {"workplace_type": "Remote"}, True),
+        ("", {}, True),
+        ("London, UK", {}, False),
+        ("Singapore", {}, False),
+    ],
+)
+def test_prefilter_target_locations(nyc_only, location, overrides, passes):
+    passed, reason = ingest.apply_prefilter(posting("Senior C++ Engineer", location, **overrides), nyc_only)
+    assert passed is passes
+    assert (reason is None) == passes
+    if not passes:
+        assert reason == f'location "{location}" is outside target locations'
+
+
+def test_prefilter_without_target_locations_ignores_location(settings):
+    assert settings.prefilter_target_locations == []
+    assert ingest.apply_prefilter(posting("Senior C++ Engineer", "Singapore"), settings) == (True, None)
 
 
 async def make_company(session, name="Acme", slug="acme", ats="greenhouse") -> Company:

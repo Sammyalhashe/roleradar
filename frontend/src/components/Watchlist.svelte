@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query'
   import { api } from '../api/client'
-  import { ATS_TYPES, type AtsType, type CompanyOut } from '../api/types'
+  import { ATS_TYPES, type AtsType, type CompanyOut, type CompanyPriority } from '../api/types'
   import { formatDate } from '../lib/format'
   import { groupBy } from '../lib/group'
   import { queryKeys } from '../lib/queries'
@@ -46,7 +46,7 @@
         slug: current.slug.trim() || null,
         careers_url: current.careers_url.trim() || null,
       }
-      return current.id === null ? api.createCompany({ ...fields, enabled: true }) : api.updateCompany(current.id, fields)
+      return current.id === null ? api.createCompany({ ...fields, enabled: true, priority: 'normal' }) : api.updateCompany(current.id, fields)
     },
     onSuccess: async () => {
       draft = null
@@ -57,6 +57,11 @@
     mutationFn: (company: CompanyOut) => api.updateCompany(company.id, { enabled: !company.enabled }),
     onSuccess: refresh,
   }))
+  const setPriority = createMutation(() => ({
+    mutationFn: ({ company, priority }: { company: CompanyOut; priority: CompanyPriority }) =>
+      api.updateCompany(company.id, { priority }),
+    onSuccess: refresh,
+  }))
   const remove = createMutation(() => ({
     mutationFn: (company: CompanyOut) => api.deleteCompany(company.id),
     onSuccess: refresh,
@@ -65,6 +70,12 @@
     mutationFn: () => api.verifyCompanies(null),
     onSuccess: refresh,
   }))
+
+  const PRIORITIES: [CompanyPriority, string][] = [
+    ['high', 'High'],
+    ['normal', 'Normal'],
+    ['low', 'Low'],
+  ]
 
   const STATUS_STYLE: Record<string, string> = {
     ok: 'bg-emerald-600 text-white',
@@ -133,7 +144,23 @@
                       onchange={() => toggleEnabled.mutate(company)}
                     />
                   </td>
-                  <td class="py-1 font-medium">{company.name}</td>
+                  <td class="py-1 font-medium">
+                    {company.name}
+                    {#if company.priority === 'high'}
+                      <span class="ml-1 rounded bg-sky-600 px-1 py-0.5 font-mono text-[10px] text-white" data-testid="priority-chip">high</span>
+                    {/if}
+                  </td>
+                  <td class="py-1">
+                    <select
+                      class="input !w-auto !py-0"
+                      aria-label="Priority for {company.name}"
+                      value={company.priority}
+                      onchange={(event) =>
+                        setPriority.mutate({ company, priority: event.currentTarget.value as CompanyPriority })}
+                    >
+                      {#each PRIORITIES as [value, label] (value)}<option {value}>{label}</option>{/each}
+                    </select>
+                  </td>
                   <td class="py-1 font-mono text-zinc-500 max-md:hidden">{company.ats_type}{company.slug ? `:${company.slug}` : ''}</td>
                   <td class="py-1">
                     <span class="rounded px-1.5 py-0.5 font-mono text-[11px] {statusStyle(company.verify_status)}" title={company.verify_note ?? ''}>

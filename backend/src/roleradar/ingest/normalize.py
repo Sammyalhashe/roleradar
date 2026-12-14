@@ -55,9 +55,17 @@ _GOLANG = re.compile(r"\bgolang\b", re.I)
 
 _AMOUNT = r"(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?([kK])?"
 _CURRENCY = r"(?:\$|USD\s?|US\$)"
+_RANGE_SEP = rf"(?:\s*(?:-|–|—|to|and)\s*|\s+(?={_CURRENCY}))"
 SALARY_RANGE = re.compile(
-    rf"{_CURRENCY}\s?{_AMOUNT}\s*(?:-|–|—|to)\s*(?:{_CURRENCY}\s?)?{_AMOUNT}(?P<tail>.{{0,25}})", re.I | re.S
+    rf"{_CURRENCY}\s?{_AMOUNT}{_RANGE_SEP}(?:{_CURRENCY}\s?)?{_AMOUNT}(?P<tail>.{{0,25}})", re.I | re.S
 )
+SALARY_RANGE_USD_SUFFIX = re.compile(
+    rf"{_AMOUNT}\s*(?:-|–|—|to|and)\s*{_AMOUNT}\s*USD(?P<tail>.{{0,25}})", re.I | re.S
+)
+SALARY_SINGLE = re.compile(
+    rf"(?:salary|base pay|compensation)[^$.\n]{{0,60}}{_CURRENCY}\s?{_AMOUNT}(?P<tail>.{{0,25}})", re.I | re.S
+)
+MIN_SINGLE_SALARY = 30_000
 HOURLY = re.compile(r"/\s?h(?:ou)?r|per hour|hourly|an hour", re.I)
 
 
@@ -133,18 +141,29 @@ def _to_dollars(number: str, k_suffix: str | None, force_k: bool) -> int:
 
 
 def parse_salary(text: str) -> tuple[str | None, int | None, int | None]:
-    """First annual USD range in text; hourly ranges and implausibly small figures are ignored."""
-    for match in SALARY_RANGE.finditer(text):
-        low_n, low_k, high_n, high_k = match.group(1, 2, 3, 4)
-        if HOURLY.search(match.group("tail")):
+    """First annual USD range in text, else a stated base salary; hourly and tiny figures are ignored."""
+    for pattern in (SALARY_RANGE, SALARY_RANGE_USD_SUFFIX):
+        for match in pattern.finditer(text):
+            low_n, low_k, high_n, high_k = match.group(1, 2, 3, 4)
+            if HOURLY.search(match.group("tail")):
+                continue
+            shared_k = bool(high_k)
+            low = _to_dollars(low_n, low_k, shared_k)
+            high = _to_dollars(high_n, high_k, False)
+            if low < 1000 or high < 1000 or low > high:
+                continue
+            return _matched_text(match), low, high
+    for match in SALARY_SINGLE.finditer(text):
+        amount_n, amount_k = match.group(1, 2)
+        amount = _to_dollars(amount_n, amount_k, False)
+        if HOURLY.search(match.group("tail")) or amount < MIN_SINGLE_SALARY:
             continue
-        shared_k = bool(high_k)
-        low = _to_dollars(low_n, low_k, shared_k)
-        high = _to_dollars(high_n, high_k, False)
-        if low < 1000 or high < 1000 or low > high:
-            continue
-        return match.group(0)[: match.end("tail") - len(match.group("tail"))].strip(), low, high
+        return _matched_text(match), amount, amount
     return None, None, None
+
+
+def _matched_text(match: re.Match) -> str:
+    return match.group(0)[: match.end("tail") - len(match.group("tail"))].strip()
 
 
 def detect_tech(text: str) -> list[str]:

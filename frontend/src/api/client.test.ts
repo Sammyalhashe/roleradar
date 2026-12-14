@@ -10,6 +10,7 @@ const baseQuery: JobsQuery = {
   text: '',
   includeExcluded: false,
   locationScope: 'any',
+  view: 'all',
 }
 
 describe('buildJobsQuery', () => {
@@ -37,6 +38,11 @@ describe('buildJobsQuery', () => {
     expect(params.get('min_score')).toBe('0')
     expect(params.get('q')).toBe('kernel')
     expect(params.get('include_excluded')).toBe('true')
+    expect(params.has('matches_only')).toBe(false)
+  })
+
+  it('asks the server for matches only in the matches view', () => {
+    expect(new URLSearchParams(buildJobsQuery({ ...baseQuery, view: 'matches' })).get('matches_only')).toBe('true')
   })
 })
 

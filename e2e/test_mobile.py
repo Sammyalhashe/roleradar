@@ -42,6 +42,12 @@ def seeded_app(api_app_url: str) -> Iterator[tuple[str, int]]:
     yield api_app_url, resume.json()["id"]
 
 
+def show_all_jobs(page: Page) -> None:
+    page.get_by_test_id("view-all").tap()
+    expect(page.get_by_test_id("view-all")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_test_id("job-row").first).to_be_visible()
+
+
 def first_job_id(page: Page) -> str:
     return page.get_by_test_id("job-row").first.get_attribute("data-job-id")
 
@@ -50,14 +56,28 @@ def test_phone_layout_has_no_sideways_scroll_and_lists_cards(
     phone_page: Page, seeded_app: tuple[str, int]
 ) -> None:
     phone_page.goto(seeded_app[0])
-    expect(phone_page.get_by_test_id("job-row").first).to_be_visible()
+    show_all_jobs(phone_page)
 
     assert phone_page.evaluate("document.documentElement.scrollWidth") == PHONE_WIDTH
     assert phone_page.locator("table").count() == 0
 
 
+def test_matches_all_toggle_and_count_line_work_on_phones(
+    phone_page: Page, seeded_app: tuple[str, int]
+) -> None:
+    phone_page.goto(seeded_app[0])
+    expect(phone_page.get_by_test_id("view-matches")).to_have_attribute("aria-pressed", "true")
+    expect(phone_page.get_by_test_id("job-row")).to_have_count(0)
+    expect(phone_page.get_by_test_id("job-count")).to_contain_text("0 matches · 0 of")
+
+    show_all_jobs(phone_page)
+    expect(phone_page.get_by_test_id("job-count")).to_contain_text("jobs · 0 of")
+    assert phone_page.evaluate("document.documentElement.scrollWidth") == PHONE_WIDTH
+
+
 def test_quick_save_marks_the_job_saved(phone_page: Page, seeded_app: tuple[str, int]) -> None:
     phone_page.goto(seeded_app[0])
+    show_all_jobs(phone_page)
     job_id = first_job_id(phone_page)
     card = phone_page.locator(f'[data-testid="job-row"][data-job-id="{job_id}"]')
 
@@ -71,6 +91,7 @@ def test_quick_save_marks_the_job_saved(phone_page: Page, seeded_app: tuple[str,
 def test_filters_panel_filters_the_list(phone_page: Page, seeded_app: tuple[str, int]) -> None:
     base_url, resume_id = seeded_app
     phone_page.goto(base_url)
+    show_all_jobs(phone_page)
     job_id = first_job_id(phone_page)
     httpx.put(
         f"{base_url}/api/resumes/{resume_id}/jobs/{job_id}/status", json={"status": "saved"}, timeout=10
@@ -87,6 +108,7 @@ def test_filters_panel_filters_the_list(phone_page: Page, seeded_app: tuple[str,
 
 def test_back_gesture_closes_the_drawer(phone_page: Page, seeded_app: tuple[str, int]) -> None:
     phone_page.goto(seeded_app[0])
+    show_all_jobs(phone_page)
     phone_page.get_by_test_id("job-title").first.tap()
     expect(phone_page.get_by_test_id("job-drawer")).to_be_visible()
 

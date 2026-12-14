@@ -27,7 +27,7 @@ MAX_CONSECUTIVE_FAILURES = 10
 ProgressCallback = Callable[[bool, Job, str | None], Awaitable[None]]
 
 
-PROMPT_VERSION = "2"
+PROMPT_VERSION = "3"
 
 COMP_VIABILITY_FLOOR = 0.3
 COMP_CAPPED_SCORE = 65

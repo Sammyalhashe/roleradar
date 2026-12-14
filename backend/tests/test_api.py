@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from roleradar import db
 from roleradar.config import get_settings
-from roleradar.models import Job, Provider, Ranking
+from roleradar.models import Company, Job, Provider, Ranking
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ async def _upload(client, label: str, body: str) -> dict:
     return resp.json()
 
 
-async def _add_job(title: str, company: str) -> int:
+async def _add_job(title: str, company: str, *, passed: bool = True) -> int:
     async with db.sessionmaker()() as s:
         job = Job(
             company_name=company,
@@ -47,13 +47,16 @@ async def _add_job(title: str, company: str) -> int:
             work_mode="hybrid",
             description=f"{title} at {company}",
             content_hash=hashlib.sha256(title.encode()).hexdigest(),
+            prefilter_passed=passed,
         )
         s.add(job)
         await s.commit()
         return job.id
 
 
-async def _add_ranking(resume: dict, job_id: int, score: int, why: str) -> None:
+async def _add_ranking(
+    resume: dict, job_id: int, score: int, why: str, verdict: str = "Worth Applying"
+) -> None:
     async with db.sessionmaker()() as s:
         job = await s.get(Job, job_id)
         s.add(
@@ -65,7 +68,7 @@ async def _add_ranking(resume: dict, job_id: int, score: int, why: str) -> None:
                 provider="openai",
                 model="m",
                 fit_score=score,
-                verdict="Worth Applying",
+                verdict=verdict,
                 comp_reality_check="ok",
                 why_it_fits_this_resume=why,
                 buzzword_decode=[],
@@ -184,3 +187,73 @@ async def test_location_scope_filter(client):
     assert await ids("nyc") == {nyc}
     assert await ids("remote") == {remote}
     assert await ids("any") == {nyc, chi, remote}
+
+
+async def _view_fixture(client) -> tuple[dict, dict[str, int]]:
+    resume = await _upload(client, "Trading", "C++ market data")
+    ids = {
+        title: await _add_job(title, "HRT", passed=title != "Filtered")
+        for title in ["Match", "Skipped", "Dismissed", "Unranked", "Filtered"]
+    }
+    await _add_ranking(resume, ids["Match"], 90, "fits")
+    await _add_ranking(resume, ids["Skipped"], 20, "meh", verdict="Skip")
+    await _add_ranking(resume, ids["Dismissed"], 80, "fits", verdict="Strong Target")
+    await _add_ranking(resume, ids["Filtered"], 70, "fits")
+    status_url = f"/api/resumes/{resume['id']}/jobs/{ids['Dismissed']}/status"
+    await client.put(status_url, json={"status": "dismissed"})
+    return resume, ids
+
+
+async def test_matches_only_keeps_ranked_non_skip_jobs(client):
+    resume, ids = await _view_fixture(client)
+    body = (await client.get(f"/api/resumes/{resume['id']}/jobs", params={"matches_only": True})).json()
+    assert [r["id"] for r in body["items"]] == [ids["Match"]]
+    assert body["total"] == 1
+
+
+async def test_pool_and_ranked_counts_ignore_view_filters(client):
+    resume, _ = await _view_fixture(client)
+    url = f"/api/resumes/{resume['id']}/jobs"
+    for params in [{}, {"matches_only": True}, {"min_score": 95}, {"q": "nomatch"}]:
+        body = (await client.get(url, params=params)).json()
+        assert (body["pool"], body["ranked"]) == (3, 2), params
+
+
+async def test_dismissed_jobs_are_hidden_unless_status_asks_for_them(client):
+    resume, ids = await _view_fixture(client)
+    url = f"/api/resumes/{resume['id']}/jobs"
+    default = {r["id"] for r in (await client.get(url)).json()["items"]}
+    assert ids["Dismissed"] not in default and ids["Match"] in default
+    shown = (await client.get(url, params={"status": "dismissed"})).json()["items"]
+    assert [r["id"] for r in shown] == [ids["Dismissed"]]
+
+
+async def test_company_priority_round_trips_with_normal_stored_as_null(client):
+    created = (
+        await client.post(
+            "/api/companies",
+            json={
+                "name": "HRT",
+                "category": "Trading",
+                "ats_type": "greenhouse",
+                "slug": "hrt",
+                "priority": "high",
+            },
+        )
+    ).json()
+    assert created["priority"] == "high"
+    assert (await client.get("/api/companies")).json()[0]["priority"] == "high"
+
+    updated = (await client.patch(f"/api/companies/{created['id']}", json={"priority": "low"})).json()
+    assert updated["priority"] == "low"
+    reset = (await client.patch(f"/api/companies/{created['id']}", json={"priority": "normal"})).json()
+    assert reset["priority"] == "normal"
+    async with db.sessionmaker()() as s:
+        assert (await s.get(Company, created["id"])).priority is None
+
+    untouched = (await client.patch(f"/api/companies/{created['id']}", json={"enabled": False})).json()
+    assert untouched["priority"] == "normal"
+    default = (
+        await client.post("/api/companies", json={"name": "X", "category": "T", "ats_type": "custom"})
+    ).json()
+    assert default["priority"] == "normal"

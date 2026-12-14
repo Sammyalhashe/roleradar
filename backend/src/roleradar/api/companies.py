@@ -36,8 +36,14 @@ async def list_companies(session: Session) -> list[CompanyOut]:
     return await _out(session, list(rows))
 
 
+def _stored_priority(fields: dict) -> dict:
+    if "priority" in fields:
+        fields["priority"] = None if fields["priority"] in (None, "normal") else fields["priority"]
+    return fields
+
+
 async def add_company(session: AsyncSession, body: CompanyCreate) -> Company:
-    company = Company(**body.model_dump(), verify_status=VerifyStatus.unverified)
+    company = Company(**_stored_priority(body.model_dump()), verify_status=VerifyStatus.unverified)
     session.add(company)
     await session.commit()
     return company
@@ -51,7 +57,7 @@ async def create_company(session: Session, body: CompanyCreate) -> CompanyOut:
 @router.patch("/{company_id}", response_model=CompanyOut)
 async def update_company(session: Session, company_id: int, body: CompanyUpdate) -> CompanyOut:
     company = await _get_or_404(session, company_id)
-    changes = body.model_dump(exclude_unset=True)
+    changes = _stored_priority(body.model_dump(exclude_unset=True))
     for k, v in changes.items():
         setattr(company, k, v)
     if {"slug", "ats_type", "careers_url"} & changes.keys():

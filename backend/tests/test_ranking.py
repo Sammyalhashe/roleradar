@@ -216,6 +216,29 @@ async def test_prompt_contains_resume_context_comp_and_job(db_session, trading):
     assert set(RANKING_SCHEMA["required"]) >= {"fit_score", "verdict", "why_it_fits_this_resume"}
 
 
+def test_v3_prompt_scores_skills_and_estimates_unlisted_pay():
+    flat = " ".join(SYSTEM_PROMPT.split())
+    for phrase in [
+        "skills and experience match",
+        "must not push fit_score below the skills match",
+        "unlisted",
+        "prop firms",
+        "early startups",
+        "neither assume the best case nor the worst case",
+    ]:
+        assert phrase in flat, phrase
+    assert "never a reason to assume the best case" not in flat
+
+
+def test_bumping_the_prompt_version_changes_the_profile_hash(trading, monkeypatch):
+    from roleradar import ranking
+
+    assert ranking.PROMPT_VERSION == "3"
+    before = profile_hash(trading, 250_000)
+    monkeypatch.setattr(ranking, "PROMPT_VERSION", "next")
+    assert profile_hash(trading, 250_000) != before
+
+
 @pytest.mark.parametrize(
     ("raw", "score", "verdict", "viability"),
     [

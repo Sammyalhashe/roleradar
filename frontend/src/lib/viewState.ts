@@ -1,7 +1,7 @@
 import type { JobSort, JobStatus, WorkMode } from '../api/types'
 import { JOB_STATUSES, WORK_MODES } from '../api/types'
 import type { JobsQuery } from '../api/client'
-import { LOCATION_SCOPES, type LocationScope } from '../api/client'
+import { LOCATION_SCOPES, type JobView, type LocationScope } from '../api/client'
 
 export interface TabFilters {
   sort: JobSort
@@ -12,6 +12,7 @@ export interface TabFilters {
   text: string
   includeExcluded: boolean
   locationScope: LocationScope
+  view: JobView
 }
 
 export const DEFAULT_FILTERS: TabFilters = {
@@ -23,6 +24,7 @@ export const DEFAULT_FILTERS: TabFilters = {
   text: '',
   includeExcluded: false,
   locationScope: 'any',
+  view: 'matches',
 }
 
 const SORTS: readonly JobSort[] = ['fit', 'comp', 'posted', 'company']
@@ -52,6 +54,7 @@ function sanitizeFilters(raw: unknown): TabFilters {
     text: typeof record.text === 'string' ? record.text : '',
     includeExcluded: record.includeExcluded === true,
     locationScope: LOCATION_SCOPES.find((scope) => scope === record.locationScope) ?? 'any',
+    view: record.view === 'all' ? 'all' : 'matches',
   }
 }
 
@@ -94,4 +97,12 @@ export function countActiveFilters(filters: TabFilters): number {
     filters.includeExcluded,
     filters.locationScope !== DEFAULT_FILTERS.locationScope,
   ].filter(Boolean).length
+}
+
+const COUNT_FORMAT = new Intl.NumberFormat('en-US')
+
+export function jobCountLine(view: JobView, counts: { total: number; ranked: number; pool: number }): string {
+  const noun = view === 'matches' ? 'matches' : 'jobs'
+  const [total, ranked, pool] = [counts.total, counts.ranked, counts.pool].map((n) => COUNT_FORMAT.format(n))
+  return `${total} ${noun} · ${ranked} of ${pool} ranked`
 }

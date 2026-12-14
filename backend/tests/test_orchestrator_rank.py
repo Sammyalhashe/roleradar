@@ -79,9 +79,13 @@ async def add_resume(label: str) -> Resume:
         return resume
 
 
-async def add_company(name: str, category: str, ats_type: str = "greenhouse") -> Company:
+async def add_company(
+    name: str, category: str, ats_type: str = "greenhouse", priority: str | None = None
+) -> Company:
     async with db.sessionmaker()() as s:
-        company = Company(name=name, category=category, ats_type=ats_type, slug=name.lower())
+        company = Company(
+            name=name, category=category, ats_type=ats_type, slug=name.lower(), priority=priority
+        )
         s.add(company)
         await s.commit()
         return company
@@ -93,6 +97,7 @@ async def add_job(
     description: str = LONG_DESCRIPTION,
     age_minutes: int = 0,
     company_name: str = "Acme",
+    location: str = "NYC",
 ) -> Job:
     async with db.sessionmaker()() as s:
         job = Job(
@@ -102,7 +107,7 @@ async def add_job(
             canonical_url=f"https://x/{title}",
             title=title,
             normalized_title=title.lower(),
-            location="NYC",
+            location=location,
             description=description,
             content_hash=title,
             first_seen_at=datetime.now(UTC) - timedelta(minutes=age_minutes),
@@ -153,6 +158,45 @@ async def test_aggregator_company_rows_count_as_aggregator_tier(engine):
     assert [j.title for j in picked] == ["watchlist", "builtin"]
 
 
+async def test_tiers_run_high_normal_discovered_aggregator_low(engine):
+    resume = await add_resume("A")
+    companies = {
+        "low": await add_company("Lowco", "Trading", priority="low"),
+        "builtin": await add_company("BuiltInNYC", "Boards", ats_type="builtin"),
+        "discovered": await add_company("Newco", "AI Discovered"),
+        "normal": await add_company("Normco", "Trading"),
+        "high": await add_company("Highco", "Trading", priority="high"),
+    }
+    for age, (title, company) in enumerate(companies.items()):
+        await add_job(title, company, age_minutes=age)
+    await add_job("hn", None, age_minutes=10)
+
+    async with db.sessionmaker()() as s:
+        selection = await orchestrator._select_for_rank(s, resume, "local", "m", 250_000, 10)
+
+    assert [j.title for j in selection.jobs] == ["high", "normal", "discovered", "hn", "builtin", "low"]
+    assert selection.tiers == {0: 1, 1: 1, 2: 1, 3: 2, 4: 1}
+
+
+async def test_refilter_excludes_jobs_outside_target_locations(engine):
+    london = await add_job("London Engineer", location="London, UK")
+    nyc = await add_job("NYC Engineer")
+    settings = AppSettingsOut(prefilter_target_locations=["new york", "nyc"])
+
+    await orchestrator._refilter(await _progress(), settings)
+
+    async with db.sessionmaker()() as s:
+        london_row, nyc_row = await s.get(Job, london.id), await s.get(Job, nyc.id)
+    assert not london_row.prefilter_passed
+    assert london_row.prefilter_reason == 'location "London, UK" is outside target locations'
+    assert nyc_row.prefilter_passed
+
+    await orchestrator._refilter(await _progress(), AppSettingsOut())
+
+    async with db.sessionmaker()() as s:
+        assert (await s.get(Job, london.id)).prefilter_passed
+
+
 async def test_jobs_without_description_are_never_sent_to_the_provider(engine):
     resume = await add_resume("A")
     await add_job("empty", description="")
@@ -170,7 +214,7 @@ async def test_jobs_without_description_are_never_sent_to_the_provider(engine):
         f'rank selection resume={resume.id} "A": 3 eligible, 0 already ranked, 2 skipped (no description)'
         in log
     )
-    assert "1 selected (tier0=0 tier1=0 tier2=1) provider=local model=m" in log
+    assert "1 selected (tier3=1) provider=local model=m" in log
 
 
 async def test_rank_round_robins_across_resumes(engine):

@@ -40,6 +40,8 @@ export class ApiError extends Error {
 export const LOCATION_SCOPES = ['any', 'nyc_or_remote', 'nyc', 'remote'] as const
 export type LocationScope = (typeof LOCATION_SCOPES)[number]
 
+export type JobView = 'matches' | 'all'
+
 export interface JobsQuery {
   sort: JobSort
   status: JobStatus[]
@@ -49,6 +51,7 @@ export interface JobsQuery {
   text: string
   includeExcluded: boolean
   locationScope: LocationScope
+  view: JobView
 }
 
 export function buildJobsQuery(query: JobsQuery): string {
@@ -62,6 +65,7 @@ export function buildJobsQuery(query: JobsQuery): string {
   if (text) params.set('q', text)
   if (query.includeExcluded) params.set('include_excluded', 'true')
   if (query.locationScope !== 'any') params.set('location_scope', query.locationScope)
+  if (query.view === 'matches') params.set('matches_only', 'true')
   return params.toString()
 }
 

@@ -45,6 +45,18 @@ def job_titles(page: Page) -> list[str]:
     return page.get_by_test_id("job-title").all_inner_texts()
 
 
+def show_all_jobs(page: Page, expected_rows: int) -> None:
+    page.get_by_test_id("view-all").click()
+    expect(page.get_by_test_id("view-all")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_test_id("job-row")).to_have_count(expected_rows)
+
+
+def api_job_total(base_url: str, label: str, **params: str) -> int:
+    resumes = httpx.get(f"{base_url}/api/resumes", timeout=10).json()
+    resume_id = next(r["id"] for r in resumes if r["label"] == label)
+    return httpx.get(f"{base_url}/api/resumes/{resume_id}/jobs", params=params, timeout=10).json()["total"]
+
+
 def configure_local_provider(page: Page, mock_url: str) -> None:
     page.get_by_test_id("onboarding-setup-btn").click()
     page.get_by_test_id("provider-type").select_option("venice")
@@ -111,6 +123,15 @@ def test_two_resumes_rank_independently_and_state_persists(
 
     select_tab(page, TRADING_LABEL)
     expect(page.get_by_test_id("job-title").first).to_have_text(TRADING_TOP_TITLE)
+    all_trading = api_job_total(app_url, TRADING_LABEL)
+    matching_trading = api_job_total(app_url, TRADING_LABEL, matches_only="true")
+    assert matching_trading < all_trading
+    expect(page.get_by_test_id("job-row")).to_have_count(matching_trading)
+    expect(page.get_by_test_id("job-verdict").filter(has_text=re.compile("^Skip$"))).to_have_count(0)
+    expect(page.get_by_test_id("job-count")).to_contain_text(f"{matching_trading} matches")
+    show_all_jobs(page, all_trading)
+    expect(page.get_by_test_id("job-verdict").filter(has_text=re.compile("^Skip$")).first).to_be_visible()
+    expect(page.get_by_test_id("job-count")).to_contain_text(f"{all_trading} jobs")
     trading_titles = job_titles(page)
     assert trading_titles[0] == TRADING_TOP_TITLE
     assert INTERN_TITLE not in trading_titles
@@ -127,6 +148,7 @@ def test_two_resumes_rank_independently_and_state_persists(
 
     select_tab(page, CRYPTO_LABEL)
     expect(page.get_by_test_id("job-title").first).to_have_text(CRYPTO_TOP_TITLE)
+    show_all_jobs(page, api_job_total(app_url, CRYPTO_LABEL))
     crypto_titles = job_titles(page)
     assert crypto_titles[0] == CRYPTO_TOP_TITLE
     assert crypto_titles != trading_titles

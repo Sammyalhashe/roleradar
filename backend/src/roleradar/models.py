@@ -102,6 +102,7 @@ class Company(Base):
     slug: Mapped[str | None] = mapped_column(String(200))
     careers_url: Mapped[str | None] = mapped_column(String(512))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    priority: Mapped[str | None] = mapped_column(String(10))
     verify_status: Mapped[str] = mapped_column(String(20), default=VerifyStatus.unverified)
     verify_note: Mapped[str | None] = mapped_column(Text)
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

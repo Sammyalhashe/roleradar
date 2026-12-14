@@ -4,7 +4,7 @@ Public API (implemented in submodules, re-exported here):
   normalize(raw: RawPosting) -> NormalizedJob
   async upsert_postings(session, company: Company | None, postings: list[RawPosting],
                         settings: AppSettingsOut) -> UpsertStats
-  apply_prefilter(title: str, description: str, settings: AppSettingsOut) -> tuple[bool, str | None]
+  apply_prefilter(job, settings: AppSettingsOut) -> tuple[bool, str | None]
   async seed_watchlist(session) -> int            # idempotent; returns rows inserted
   async verify_companies(session, client, company_ids: list[int] | None = None) -> dict[str, int]
   async scrape_company(session, client, company, settings) -> UpsertStats

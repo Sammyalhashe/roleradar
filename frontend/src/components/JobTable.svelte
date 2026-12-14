@@ -88,7 +88,7 @@
   {filters}
   {categories}
   {searchText}
-  total={jobs.data?.total ?? null}
+  counts={jobs.data ? { total: jobs.data.total, ranked: jobs.data.ranked, pool: jobs.data.pool } : null}
   onchange={change}
   onsearch={(text) => (searchText = text)}
 />

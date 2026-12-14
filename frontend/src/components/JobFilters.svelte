@@ -1,19 +1,19 @@
 <script lang="ts">
   import { JOB_STATUSES, WORK_MODES, type JobSort } from '../api/types'
-  import type { LocationScope } from '../api/client'
+  import type { JobView, LocationScope } from '../api/client'
   import { WORK_MODE_LABELS } from '../lib/format'
-  import { countActiveFilters, toggleValue, type TabFilters } from '../lib/viewState'
+  import { countActiveFilters, jobCountLine, toggleValue, type TabFilters } from '../lib/viewState'
 
   interface Props {
     filters: TabFilters
     categories: string[]
     searchText: string
-    total: number | null
+    counts: { total: number; ranked: number; pool: number } | null
     onchange: (patch: Partial<TabFilters>) => void
     onsearch: (text: string) => void
   }
 
-  let { filters, categories, searchText, total, onchange, onsearch }: Props = $props()
+  let { filters, categories, searchText, counts, onchange, onsearch }: Props = $props()
 
   const SORT_LABELS: Record<JobSort, string> = {
     fit: 'Fit score',
@@ -21,6 +21,11 @@
     posted: 'Recently posted',
     company: 'Company',
   }
+
+  const VIEWS: { value: JobView; label: string }[] = [
+    { value: 'matches', label: 'Matches' },
+    { value: 'all', label: 'All' },
+  ]
 
   const activeCount = $derived(countActiveFilters(filters))
   let panelOpen = $state(false)
@@ -41,6 +46,20 @@
     value={searchText}
     oninput={(event) => onsearch(event.currentTarget.value)}
   />
+
+  <div class="flex" role="group" aria-label="View">
+    {#each VIEWS as { value, label } (value)}
+      {@const active = filters.view === value}
+      <button
+        class="border px-2 py-1 first:rounded-l last:rounded-r {active
+          ? 'border-sky-500 bg-sky-500 text-white'
+          : 'border-zinc-300 dark:border-zinc-700'}"
+        aria-pressed={active}
+        data-testid="view-{value}"
+        onclick={() => onchange({ view: value })}>{label}</button
+      >
+    {/each}
+  </div>
 
   <label class="flex items-center gap-1">
     <span class="max-md:sr-only">sort</span>
@@ -137,7 +156,9 @@
     </label>
   </div>
 
-  {#if total !== null}<span class="ml-auto text-zinc-500">{total} jobs</span>{/if}
+  {#if counts !== null}
+    <span class="ml-auto text-zinc-500" data-testid="job-count">{jobCountLine(filters.view, counts)}</span>
+  {/if}
 </div>
 
 {#if categories.length > 0}
