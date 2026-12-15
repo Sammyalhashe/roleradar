@@ -87,6 +87,11 @@ class Resume(Base):
     standing_context: Mapped[str] = mapped_column(Text, default="")
     cover_letter_sample: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     cover_letter_sample_filename: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    # Nullable so db.py can add the column to existing databases; None reads as "".
+    learned_preferences: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
+    preferences_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
     tab_order: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -150,6 +155,9 @@ class JobStatus(Base):
     status: Mapped[str] = mapped_column(String(12), default=JobStatusValue.unreviewed)
     note: Mapped[str | None] = mapped_column(String(300), nullable=True, default=None)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    feedback: Mapped[str | None] = mapped_column(String(4), nullable=True, default=None)
+    feedback_note: Mapped[str | None] = mapped_column(String(500), nullable=True, default=None)
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
 
 class Ranking(Base):

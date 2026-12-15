@@ -9,7 +9,7 @@ from roleradar.ai.providers.base import AgentResult, LLMProvider, ProviderConfig
 from roleradar.ai.providers.common import ProviderHTTPError, check_response
 from roleradar.api.deps import save_app_settings
 from roleradar.config import get_settings
-from roleradar.models import AppSetting, Company, Job, Provider, Resume, SyncRun
+from roleradar.models import AppSetting, Company, Job, JobStatus, Provider, Resume, SyncRun
 from roleradar.schemas import AppSettingsOut, SyncRequest, SyncRunOut
 from roleradar.sync import orchestrator
 
@@ -229,6 +229,132 @@ async def test_rank_round_robins_across_resumes(engine):
     first_b = provider.ranked.index(("B", "job 00"))
     twenty_sixth_a = provider.ranked.index(("A", "job 25"))
     assert first_b < twenty_sixth_a
+
+
+class PreferenceProvider(RecordingProvider):
+    def __init__(self, note: str | None = "- Prefers infra roles", fail: bool = False):
+        super().__init__()
+        self.note, self.fail = note, fail
+        self.distill_prompts: list[str] = []
+        self.rank_prompts: list[str] = []
+
+    async def complete_json(self, system, user, json_schema, web_search=False):
+        if "preferences" in json_schema.get("properties", {}):
+            self.distill_prompts.append(user)
+            if self.fail:
+                raise RuntimeError("distill exploded")
+            return {"preferences": self.note}
+        self.rank_prompts.append(user)
+        return await super().complete_json(system, user, json_schema)
+
+
+async def rate_job(resume: Resume, job: Job, rating: str = "down", comment: str = "no thanks") -> None:
+    async with db.sessionmaker()() as s:
+        s.add(
+            JobStatus(
+                resume_id=resume.id,
+                job_id=job.id,
+                feedback=rating,
+                feedback_note=comment,
+                feedback_at=datetime.now(UTC),
+            )
+        )
+        await s.commit()
+
+
+async def stored_resume(resume: Resume) -> Resume:
+    async with db.sessionmaker()() as s:
+        return await s.get(Resume, resume.id)
+
+
+async def test_sync_distills_new_ratings_once_per_resume_before_ranking(engine):
+    rated, unrated = await add_resume("Rated"), await add_resume("Unrated")
+    job = await add_job("scored")
+    await rate_job(rated, job)
+    provider = PreferenceProvider()
+    progress = await _progress()
+
+    await orchestrator._rank(progress, provider, "local", "m", [rated, unrated], AppSettingsOut())
+
+    assert len(provider.distill_prompts) == 1 and "scored" in provider.distill_prompts[0]
+    assert (await stored_resume(rated)).learned_preferences == "- Prefers infra roles"
+    assert (await stored_resume(unrated)).learned_preferences in ("", None)
+    note_in_prompt = [p for p in provider.rank_prompts if "- Prefers infra roles" in p]
+    assert len(note_in_prompt) == 1 and '"Rated"' in note_in_prompt[0]
+    assert "learned preferences updated" in await _log(progress)
+
+
+async def test_sync_skips_distilling_when_no_rating_is_newer_than_the_note(engine):
+    resume = await add_resume("A")
+    await rate_job(resume, await add_job("scored"))
+    provider = PreferenceProvider()
+
+    await orchestrator._rank(await _progress(), provider, "local", "m", [resume], AppSettingsOut())
+    await orchestrator._rank(
+        await _progress(), provider, "local", "m", [await stored_resume(resume)], AppSettingsOut()
+    )
+
+    assert len(provider.distill_prompts) == 1
+
+
+async def test_a_new_rating_after_the_last_distill_triggers_another_and_rescoring(engine):
+    resume = await add_resume("A")
+    job = await add_job("scored")
+    provider = PreferenceProvider()
+    await orchestrator._rank(await _progress(), provider, "local", "m", [resume], AppSettingsOut())
+    assert (len(provider.distill_prompts), len(provider.ranked)) == (0, 1)
+
+    await rate_job(resume, job)
+    await orchestrator._rank(
+        await _progress(), provider, "local", "m", [await stored_resume(resume)], AppSettingsOut()
+    )
+
+    assert len(provider.distill_prompts) == 1
+    assert len(provider.ranked) == 2
+
+
+async def test_a_distill_failure_is_logged_and_ranking_goes_ahead_with_the_old_note(engine):
+    async with db.sessionmaker()() as s:
+        resume = Resume(
+            label="A",
+            filename="r.md",
+            file_type="md",
+            file_path="/dev/null",
+            extracted_text="text",
+            content_hash="a",
+            learned_preferences="- Old note",
+        )
+        s.add(resume)
+        await s.commit()
+    await rate_job(resume, await add_job("scored"))
+    provider = PreferenceProvider(fail=True)
+    progress = await _progress()
+
+    await orchestrator._rank(progress, provider, "local", "m", [resume], AppSettingsOut())
+
+    stored = await stored_resume(resume)
+    assert (stored.learned_preferences, stored.preferences_updated_at) == ("- Old note", None)
+    assert len(provider.ranked) == 1 and "- Old note" in provider.rank_prompts[0]
+    assert "learned preferences" in await _log(progress) and "distill exploded" in await _log(progress)
+
+
+async def test_changing_the_note_makes_scored_jobs_unranked_again(engine):
+    resume = await add_resume("A")
+    await add_job("scored")
+    provider = PreferenceProvider()
+    baseline = AppSettingsOut().comp_baseline
+    await orchestrator._rank(await _progress(), provider, "local", "m", [resume], AppSettingsOut())
+    async with db.sessionmaker()() as s:
+        assert await orchestrator._jobs_needing_rank(s, resume, "local", "m", baseline, 10) == []
+
+    async with db.sessionmaker()() as s:
+        (await s.get(Resume, resume.id)).learned_preferences = "- New taste"
+        await s.commit()
+
+    async with db.sessionmaker()() as s:
+        edited = await s.get(Resume, resume.id)
+        picked = await orchestrator._jobs_needing_rank(s, edited, "local", "m", baseline, 10)
+    assert [j.title for j in picked] == ["scored"]
 
 
 async def _progress():

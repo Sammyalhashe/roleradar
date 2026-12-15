@@ -10,10 +10,10 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 
 from roleradar.ai.tools import BlockedURLError, FetchError, FetchTooLargeError
-from roleradar.api.deps import Session, load_app_settings
+from roleradar.api.deps import Session, load_app_settings, require_active_provider
 from roleradar.config import get_settings
 from roleradar.models import Ranking, Resume
-from roleradar.ranking import profile_hash
+from roleradar.ranking import preferences, profile_hash
 from roleradar.resumes import SAMPLE_TYPES, SUPPORTED_TYPES, content_hash, extract_text, remote
 from roleradar.schemas import ResumeDefaults, ResumeFromUrl, ResumeOut, ResumeReorder, ResumeUpdate
 
@@ -76,6 +76,7 @@ async def to_out(session: Session, resume: Resume) -> ResumeOut:
     out = ResumeOut.model_validate(resume)
     out.text_preview = resume.extracted_text[:600]
     out.stale_ranking_count = stale or 0
+    out.feedback_count = await preferences.new_rating_count(session, resume)
     out.has_cover_letter_sample = bool(resume.cover_letter_sample)
     out.cover_letter_sample_preview = (resume.cover_letter_sample or "")[:COVER_LETTER_PREVIEW_CHARS]
     return out
@@ -152,6 +153,17 @@ async def update_resume(session: Session, resume_id: int, body: ResumeUpdate) ->
     for k, v in changes.items():
         setattr(resume, k, v)
     await session.commit()
+    return await to_out(session, resume)
+
+
+@router.post("/{resume_id}/preferences/refresh", response_model=ResumeOut)
+async def refresh_learned_preferences(session: Session, resume_id: int) -> ResumeOut:
+    resume = await get_resume_or_404(session, resume_id)
+    _, provider = await require_active_provider(session)
+    try:
+        await preferences.refresh_preferences(session, provider, resume)
+    except preferences.PreferencesError as e:
+        raise HTTPException(502, f"Could not update learned preferences: {e}") from e
     return await to_out(session, resume)
 
 

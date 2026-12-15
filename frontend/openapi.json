@@ -489,6 +489,48 @@
         }
       }
     },
+    "/api/resumes/{resume_id}/preferences/refresh": {
+      "post": {
+        "tags": [
+          "resumes"
+        ],
+        "summary": "Refresh Learned Preferences",
+        "operationId": "refresh_learned_preferences_api_resumes__resume_id__preferences_refresh_post",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/resumes/{resume_id}/cover-letter-sample": {
       "put": {
         "tags": [
@@ -993,6 +1035,67 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/JobStatusUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/resumes/{resume_id}/jobs/{job_id}/feedback": {
+      "put": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Set Job Feedback",
+        "operationId": "set_job_feedback_api_resumes__resume_id__jobs__job_id__feedback_put",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobFeedbackUpdate"
               }
             }
           }
@@ -3908,6 +4011,32 @@
             "title": "Ranking Stale",
             "default": false
           },
+          "feedback": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "down"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback"
+          },
+          "feedback_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback Note"
+          },
           "description": {
             "type": "string",
             "title": "Description"
@@ -3935,6 +4064,42 @@
           "description"
         ],
         "title": "JobDetail"
+      },
+      "JobFeedbackUpdate": {
+        "properties": {
+          "rating": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "down"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rating"
+        ],
+        "title": "JobFeedbackUpdate"
       },
       "JobList": {
         "properties": {
@@ -4117,6 +4282,32 @@
             "type": "boolean",
             "title": "Ranking Stale",
             "default": false
+          },
+          "feedback": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "down"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback"
+          },
+          "feedback_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback Note"
           }
         },
         "type": "object",
@@ -5063,6 +5254,28 @@
             "type": "string",
             "title": "Standing Context"
           },
+          "learned_preferences": {
+            "type": "string",
+            "title": "Learned Preferences",
+            "default": ""
+          },
+          "preferences_updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferences Updated At"
+          },
+          "feedback_count": {
+            "type": "integer",
+            "title": "Feedback Count",
+            "default": 0
+          },
           "tab_order": {
             "type": "integer",
             "title": "Tab Order"
@@ -5211,6 +5424,17 @@
               }
             ],
             "title": "Standing Context"
+          },
+          "learned_preferences": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Learned Preferences"
           },
           "active": {
             "anyOf": [

@@ -146,6 +146,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/resumes/{resume_id}/preferences/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Learned Preferences */
+        post: operations["refresh_learned_preferences_api_resumes__resume_id__preferences_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/resumes/{resume_id}/cover-letter-sample": {
         parameters: {
             query?: never;
@@ -259,6 +276,23 @@ export interface paths {
         get?: never;
         /** Set Job Status */
         put: operations["set_job_status_api_resumes__resume_id__jobs__job_id__status_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/resumes/{resume_id}/jobs/{job_id}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Job Feedback */
+        put: operations["set_job_feedback_api_resumes__resume_id__jobs__job_id__feedback_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1273,8 +1307,19 @@ export interface components {
              * @default false
              */
             ranking_stale: boolean;
+            /** Feedback */
+            feedback?: ("up" | "down") | null;
+            /** Feedback Note */
+            feedback_note?: string | null;
             /** Description */
             description: string;
+        };
+        /** JobFeedbackUpdate */
+        JobFeedbackUpdate: {
+            /** Rating */
+            rating: ("up" | "down") | null;
+            /** Comment */
+            comment?: string | null;
         };
         /** JobList */
         JobList: {
@@ -1340,6 +1385,10 @@ export interface components {
              * @default false
              */
             ranking_stale: boolean;
+            /** Feedback */
+            feedback?: ("up" | "down") | null;
+            /** Feedback Note */
+            feedback_note?: string | null;
         };
         /** JobStatusUpdate */
         JobStatusUpdate: {
@@ -1681,6 +1730,18 @@ export interface components {
             track_tags: string[];
             /** Standing Context */
             standing_context: string;
+            /**
+             * Learned Preferences
+             * @default
+             */
+            learned_preferences: string;
+            /** Preferences Updated At */
+            preferences_updated_at?: string | null;
+            /**
+             * Feedback Count
+             * @default 0
+             */
+            feedback_count: number;
             /** Tab Order */
             tab_order: number;
             /** Active */
@@ -1739,6 +1800,8 @@ export interface components {
             track_tags?: string[] | null;
             /** Standing Context */
             standing_context?: string | null;
+            /** Learned Preferences */
+            learned_preferences?: string | null;
             /** Active */
             active?: boolean | null;
             /** Cover Letter Sample */
@@ -2236,6 +2299,37 @@ export interface operations {
             };
         };
     };
+    refresh_learned_preferences_api_resumes__resume_id__preferences_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upload_cover_letter_sample_api_resumes__resume_id__cover_letter_sample_put: {
         parameters: {
             query?: never;
@@ -2488,6 +2582,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["JobStatusUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_job_feedback_api_resumes__resume_id__jobs__job_id__feedback_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobFeedbackUpdate"];
             };
         };
         responses: {

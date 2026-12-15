@@ -12,6 +12,7 @@ from mock_server import (
     COVER_LETTER_TEXT,
     DISCOVERED_TITLE,
     MODEL,
+    PREFERENCES_NOTE,
     PREP_CONCEPT,
     PREP_FOCUS_ACTION,
     PREP_QUESTION,
@@ -541,3 +542,56 @@ def test_ranking_never_searches_and_a_second_sync_skips_discovery(
     second = sync()
     assert len(mock_world.calls_of("discovery")) == discovery_calls
     assert any("AI discovery skipped (last ran" in line for line in second["log"]), second["log"]
+
+
+def test_feedback_becomes_a_learned_note_that_reaches_the_next_ranking(
+    page: Page, api_app_url: str, mock_world: MockWorld
+) -> None:
+    api = httpx.Client(base_url=api_app_url, timeout=10)
+    api.post(
+        "/api/providers",
+        json={
+            "type": "local",
+            "name": "E2E Mock",
+            "base_url": f"{mock_world.url}/v1",
+            "model": MODEL,
+            "api_key": API_KEY,
+        },
+    ).raise_for_status()
+    api.post(
+        "/api/resumes",
+        files={"file": ("taste.txt", b"Alex Trader C++ kernel bypass engineer", "text/plain")},
+        data={"label": "Taste Resume"},
+    ).raise_for_status()
+    api.post("/api/sync", json={"scrape": True, "discover": False, "rank": True}).raise_for_status()
+    assert wait_for_sync(api_app_url)["status"] == "succeeded"
+
+    page.goto(api_app_url)
+    select_tab(page, "Taste Resume")
+    job_row = page.get_by_test_id("job-row").filter(has_text=TRADING_TOP_TITLE)
+    job_row.click()
+    page.get_by_test_id("job-feedback-down").click()
+    page.get_by_test_id("job-feedback-note").fill("Too much customer-facing sales work")
+    page.get_by_test_id("job-feedback-save").click()
+    expect(page.get_by_test_id("job-feedback-down")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_test_id("job-feedback-save")).to_be_disabled()
+    close_drawer(page)
+    expect(job_row.get_by_test_id("job-feedback-marker")).to_be_visible()
+
+    page.get_by_role("button", name="Edit resume").click()
+    expect(page.get_by_test_id("edit-feedback-count")).to_contain_text("1 new rating")
+    page.get_by_test_id("edit-preferences-refresh").click()
+    expect(page.get_by_test_id("edit-learned-preferences")).to_have_value(PREFERENCES_NOTE)
+    expect(page.get_by_test_id("edit-feedback-count")).to_contain_text("0 new ratings")
+    assert "Too much customer-facing sales work" in json.dumps(mock_world.calls_of("preferences")[-1].payload)
+    page.get_by_role("button", name="Save", exact=True).click()
+
+    ranking_calls_before = len(mock_world.calls_of("ranking"))
+    job_row.click()
+    page.get_by_test_id("job-rescore-btn").click()
+    deadline = time.monotonic() + 20
+    while len(mock_world.calls_of("ranking")) == ranking_calls_before and time.monotonic() < deadline:
+        time.sleep(0.2)
+    rescored = mock_world.calls_of("ranking")[ranking_calls_before:]
+    assert len(rescored) == 1
+    assert PREFERENCES_NOTE in json.dumps(rescored[0].payload)

@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, HttpUrl, field_validator
 
 from roleradar.config import get_settings
 from roleradar.models import JobStatusValue, ProviderType, Verdict, WorkMode
@@ -25,6 +25,9 @@ class AppStatus(BaseModel):
     current_sync: "SyncRunOut | None"
 
 
+JobFeedback = Literal["up", "down"]
+
+
 class ResumeOut(ORM):
     id: int
     label: str
@@ -34,6 +37,9 @@ class ResumeOut(ORM):
     source_url: str | None = None
     track_tags: list[str]
     standing_context: str
+    learned_preferences: Annotated[str, BeforeValidator(lambda value: value or "")] = ""
+    preferences_updated_at: datetime | None = None
+    feedback_count: int = 0
     tab_order: int
     active: bool
     text_preview: str = ""
@@ -56,6 +62,7 @@ class ResumeUpdate(BaseModel):
     label: str | None = None
     track_tags: list[str] | None = None
     standing_context: str | None = None
+    learned_preferences: str | None = None
     active: bool | None = None
     cover_letter_sample: str | None = None
 
@@ -129,6 +136,8 @@ class JobRow(JobBase):
     status: JobStatusValue = JobStatusValue.unreviewed
     ranking: RankingOut | None = None
     ranking_stale: bool = False
+    feedback: JobFeedback | None = None
+    feedback_note: str | None = None
 
 
 class JobDetail(JobRow):
@@ -301,6 +310,11 @@ JobSort = Literal["fit", "comp", "posted", "company"]
 
 class JobStatusUpdate(BaseModel):
     status: JobStatusValue
+
+
+class JobFeedbackUpdate(BaseModel):
+    rating: JobFeedback | None
+    comment: str | None = Field(default=None, max_length=500)
 
 
 class PrefilterOverride(BaseModel):

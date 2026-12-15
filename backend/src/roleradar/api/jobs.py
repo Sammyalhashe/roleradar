@@ -8,10 +8,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from roleradar import ranking
 from roleradar.api.deps import Session, active_provider_row, load_app_settings, require_active_provider
 from roleradar.api.resumes import get_resume_or_404
-from roleradar.models import Company, Job, JobStatus, JobStatusValue, Ranking, Resume, Verdict, WorkMode
+from roleradar.models import (
+    Company,
+    Job,
+    JobStatus,
+    JobStatusValue,
+    Ranking,
+    Resume,
+    Verdict,
+    WorkMode,
+    utcnow,
+)
 from roleradar.schemas import (
     JobCompare,
     JobDetail,
+    JobFeedback,
+    JobFeedbackUpdate,
     JobList,
     JobRow,
     JobSort,
@@ -40,7 +52,7 @@ def _pick_ranking(
 
 async def _rows_for_resume(
     session: AsyncSession, resume: Resume, job_ids: list[int] | None = None
-) -> list[tuple[Job, str | None, JobStatusValue, Ranking | None, bool]]:
+) -> list[tuple[Job, str | None, JobStatus | None, Ranking | None, bool]]:
     active = await active_provider_row(session)
     provider, model = (active.type, active.model) if active else (None, None)
     resume_hash = ranking.profile_hash(resume, (await load_app_settings(session)).comp_baseline)
@@ -58,20 +70,22 @@ async def _rows_for_resume(
     rankings: dict[int, list[Ranking]] = {}
     for r in (await session.execute(rq)).scalars():
         rankings.setdefault(r.job_id, []).append(r)
-    statuses = {s.job_id: JobStatusValue(s.status) for s in (await session.execute(sq)).scalars()}
+    statuses = {s.job_id: s for s in (await session.execute(sq)).scalars()}
 
     out = []
     for job, category in (await session.execute(jq)).all():
         chosen, stale = _pick_ranking(rankings.get(job.id, []), job, resume_hash, provider, model)
-        out.append((job, category, statuses.get(job.id, JobStatusValue.unreviewed), chosen, stale))
+        out.append((job, category, statuses.get(job.id), chosen, stale))
     return out
 
 
-def _to_row(job, category, status, rank, stale, detail: bool = False) -> JobRow:
+def _to_row(job, category, state: JobStatus | None, rank, stale, detail: bool = False) -> JobRow:
     cls = JobDetail if detail else JobRow
     row = cls.model_validate(job, from_attributes=True)
     row.company_category = category
-    row.status = status
+    row.status = JobStatusValue(state.status) if state else JobStatusValue.unreviewed
+    row.feedback = state.feedback if state else None
+    row.feedback_note = state.feedback_note if state else None
     row.ranking = RankingOut.model_validate(rank) if rank else None
     row.ranking_stale = stale
     return row
@@ -213,6 +227,31 @@ async def set_job_status(session: Session, resume_id: int, job_id: int, body: Jo
     if await session.get(Job, job_id) is None:
         raise HTTPException(404, "Job not found")
     await set_status(session, resume_id, job_id, body.status)
+    return await _detail(session, resume, job_id)
+
+
+async def set_feedback(
+    session: AsyncSession, resume_id: int, job_id: int, rating: JobFeedback | None, comment: str | None
+) -> None:
+    row = await session.get(JobStatus, (resume_id, job_id))
+    if row is None:
+        row = JobStatus(resume_id=resume_id, job_id=job_id)
+        session.add(row)
+    cleaned = (comment or "").strip() or None
+    row.feedback = rating
+    row.feedback_note = cleaned if rating else None
+    row.feedback_at = utcnow() if rating else None
+    await session.commit()
+
+
+@router.put("/resumes/{resume_id}/jobs/{job_id}/feedback", response_model=JobDetail)
+async def set_job_feedback(
+    session: Session, resume_id: int, job_id: int, body: JobFeedbackUpdate
+) -> JobDetail:
+    resume = await get_resume_or_404(session, resume_id)
+    if await session.get(Job, job_id) is None:
+        raise HTTPException(404, "Job not found")
+    await set_feedback(session, resume_id, job_id, body.rating, body.comment)
     return await _detail(session, resume, job_id)
 
 

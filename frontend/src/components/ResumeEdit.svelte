@@ -3,7 +3,7 @@
   import { createMutation, useQueryClient } from '@tanstack/svelte-query'
   import { api } from '../api/client'
   import type { ResumeOut } from '../api/types'
-  import { parseTags } from '../lib/format'
+  import { formatDate, parseTags } from '../lib/format'
   import { queryKeys, useStartSync } from '../lib/queries'
   import { ui } from '../lib/ui.svelte'
   import Modal from './Modal.svelte'
@@ -17,10 +17,13 @@
     label: resume.label,
     tags: resume.track_tags.join(', '),
     context: resume.standing_context,
+    preferences: resume.learned_preferences ?? '',
   }))
   let label = $state(initial.label)
   let tags = $state(initial.tags)
   let context = $state(initial.context)
+  let preferences = $state(initial.preferences)
+  let savedPreferences = $state(initial.preferences)
   let replacement = $state<File | null>(null)
   let pastedSample = $state('')
   let sampleFile = $state<File | null>(null)
@@ -34,6 +37,7 @@
         label: label.trim(),
         track_tags: parseTags(tags),
         standing_context: context,
+        ...(preferences !== savedPreferences ? { learned_preferences: preferences } : {}),
         ...(pastedSample.trim() ? { cover_letter_sample: pastedSample } : {}),
       }),
     onSuccess: async () => {
@@ -60,6 +64,16 @@
       return { changed: updated.content_hash !== before }
     },
     onSuccess: refreshResumes,
+  }))
+  const refreshPreferences = createMutation(() => ({
+    mutationFn: async () => {
+      if (preferences !== savedPreferences) await api.updateResume(resume.id, { learned_preferences: preferences })
+      return api.refreshPreferences(resume.id)
+    },
+    onSuccess: async (updated) => {
+      preferences = savedPreferences = updated.learned_preferences ?? ''
+      await refreshResumes()
+    },
   }))
   const remove = createMutation(() => ({
     mutationFn: () => api.deleteResume(resume.id),
@@ -103,6 +117,25 @@
     <div>
       <label class="label" for="edit-context">Standing candidate context</label>
       <textarea id="edit-context" class="input h-40 font-mono text-xs" bind:value={context}></textarea>
+    </div>
+
+    <div>
+      <label class="label" for="edit-preferences">Learned preferences</label>
+      <textarea id="edit-preferences" data-testid="edit-learned-preferences" class="input h-28 font-mono text-xs" bind:value={preferences}></textarea>
+      <div class="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+        <span data-testid="edit-feedback-count">
+          {resume.feedback_count ?? 0} new {resume.feedback_count === 1 ? 'rating' : 'ratings'} ·
+          {resume.preferences_updated_at ? `Updated ${formatDate(resume.preferences_updated_at)}` : 'Never updated'}
+        </span>
+        <button
+          class="btn whitespace-nowrap"
+          data-testid="edit-preferences-refresh"
+          disabled={!resume.feedback_count || refreshPreferences.isPending}
+          onclick={() => refreshPreferences.mutate()}
+        >
+          {refreshPreferences.isPending ? 'Updating…' : 'Update from feedback'}
+        </button>
+      </div>
     </div>
 
     {#if resume.source_url}
@@ -172,7 +205,7 @@
       {#if uploadSample.isSuccess}<p class="mt-1 text-xs text-emerald-500">Sample uploaded.</p>{/if}
     </div>
 
-    {#each [save.error, replaceFile.error, refresh.error, remove.error, uploadSample.error, clearSample.error] as error, index (index)}
+    {#each [save.error, refreshPreferences.error, replaceFile.error, refresh.error, remove.error, uploadSample.error, clearSample.error] as error, index (index)}
       {#if error}<p class="text-red-500" role="alert">{error.message}</p>{/if}
     {/each}
 

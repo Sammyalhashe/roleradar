@@ -34,6 +34,8 @@ the role's location or work mode to fit the standing context and the realistic c
 baseline or plausibly be able to. If the realistic cash ceiling is below the baseline, or the role \
 needs relocation or 5-day on-site that the standing context does not accept, the verdict is at most \
 "Stretch / Pivot" and fit_score is at most 65.
+- Learned preferences adjust fit_score and the verdict within the location and pay rules above; they \
+never override them.
 - A missing location, salary, or description is a watchout: neither assume the best case nor the worst case.
 - missing_or_watchouts: concrete gaps and red flags: unlisted salary, 5-day on-site, stack \
 mismatch with the resume, seniority mismatch, relocation, on-call, visa or clearance needs, vague scope.
@@ -93,15 +95,26 @@ def _plain_description(description: str) -> str:
     return description
 
 
+def learned_preferences(resume: Resume) -> str:
+    return (resume.learned_preferences or "").strip()
+
+
 def build_user_prompt(resume: Resume, job: Job, comp_baseline: int) -> str:
     tags = ", ".join(resume.track_tags or []) or "none"
+    learned = learned_preferences(resume)
+    learned_section = (
+        "Learned preferences (from the user's feedback on other jobs; weigh them in fit_score and "
+        f"verdict):\n{learned}\n"
+        if learned
+        else ""
+    )
     return f"""\
 ## Resume: "{resume.label}"
 Track tags: {tags}
 Standing context: {resume.standing_context or "none"}
 Compensation baseline: ${comp_baseline:,} all-cash per year (current total comp). A realistic cash \
 ceiling below this is a pay cut.
-
+{learned_section}
 ### Resume text
 {_truncate(resume.extracted_text, MAX_RESUME_CHARS)}
 

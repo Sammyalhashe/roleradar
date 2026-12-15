@@ -17,6 +17,7 @@ export type ConnectionTestResult = S['ConnectionTestResult']
 export type JobCompare = S['JobCompare']
 export type JobDetail = S['JobDetail']
 export type JobList = S['JobList']
+export type JobRating = NonNullable<S['JobRow']['feedback']>
 export type JobRow = S['JobRow']
 export type JobStatus = S['JobStatusValue']
 export type PrepOut = S['PrepOut']
@@ -43,5 +44,6 @@ export type AtsType = S['CompanyCreate']['ats_type']
 export type JobSort = 'fit' | 'comp' | 'posted' | 'company'
 
 export const JOB_STATUSES: readonly JobStatus[] = ['unreviewed', 'saved', 'applied', 'dismissed']
+export const JOB_RATING_EMOJI: Record<JobRating, string> = { up: '👍', down: '👎' }
 export const WORK_MODES: readonly WorkMode[] = ['onsite', 'hybrid', 'remote']
 export const ATS_TYPES: readonly AtsType[] = ['greenhouse', 'ashby', 'lever', 'custom', 'hn', 'builtin']

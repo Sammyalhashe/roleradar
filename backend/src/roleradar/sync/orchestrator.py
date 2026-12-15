@@ -28,6 +28,7 @@ from roleradar.models import (
     SyncRun,
     VerifyStatus,
 )
+from roleradar.ranking import preferences
 from roleradar.ranking.prompt import _plain_description
 from roleradar.schemas import AppSettingsOut, SyncRequest
 
@@ -535,10 +536,28 @@ async def _jobs_needing_rank(
     return (await _select_for_rank(session, resume, provider, model, comp_baseline, limit)).jobs
 
 
+async def _distill_preferences(progress, session, provider: LLMProvider, resume: Resume) -> Resume:
+    """Refresh the learned note when ratings arrived since the last one; a failure keeps the old note."""
+    stored = await session.get(Resume, resume.id) or resume
+    if not (pending := await preferences.new_rating_count(session, stored)):
+        return stored
+    try:
+        await preferences.refresh_preferences(session, provider, stored)
+    except preferences.PreferencesError as e:
+        log.warning("learned preferences failed resume_id=%s: %s", stored.id, str(e)[:MAX_RANK_ERROR_CHARS])
+        await progress.update(
+            f"[{stored.label}] learned preferences not updated: {str(e)[:MAX_RANK_ERROR_CHARS]}"
+        )
+    else:
+        await progress.update(f"[{stored.label}] learned preferences updated from {pending} new ratings")
+    return stored
+
+
 async def _rank(progress, provider: LLMProvider, provider_type, model, resumes, app_settings) -> None:
     work: list[tuple[Resume, list[Job]]] = []
     undescribed: set[int] = set()
     async with db.sessionmaker()() as session:
+        resumes = [await _distill_preferences(progress, session, provider, r) for r in resumes]
         for resume in resumes:
             selection = await _select_for_rank(
                 session,

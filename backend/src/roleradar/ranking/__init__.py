@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from roleradar.ai.providers import LLMProvider
 from roleradar.ai.providers.common import ProviderFatalError
 from roleradar.models import Job, Ranking, Resume, Verdict, utcnow
-from roleradar.ranking.prompt import RANKING_SCHEMA, SYSTEM_PROMPT, build_user_prompt
+from roleradar.ranking.prompt import RANKING_SCHEMA, SYSTEM_PROMPT, build_user_prompt, learned_preferences
 from roleradar.schemas import RankingResult
 
 log = logging.getLogger(__name__)
@@ -63,6 +63,8 @@ def profile_hash(resume: Resume, comp_baseline: int) -> str:
         resume.standing_context,
         comp_baseline,
     ]
+    if learned := learned_preferences(resume):
+        payload.append(learned)
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
 

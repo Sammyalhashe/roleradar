@@ -2,6 +2,7 @@
   import { untrack } from 'svelte'
   import { createQuery } from '@tanstack/svelte-query'
   import { api } from '../api/client'
+  import { JOB_RATING_EMOJI } from '../api/types'
   import { WORK_MODE_LABELS } from '../lib/format'
   import { media } from '../lib/media.svelte'
   import { queryKeys, useSetJobStatus } from '../lib/queries'
@@ -148,7 +149,7 @@
               {#if job.ranking_stale}<span class="ml-1 text-amber-500" title="Ranking is stale" data-testid="job-stale">●</span>{/if}
             </td>
             <td class="whitespace-nowrap px-2 py-1" data-testid="job-verdict">{job.ranking?.verdict ?? '—'}</td>
-            <td class="max-w-80 truncate px-2 py-1 font-medium" data-testid="job-title" title={job.title}>{job.title}</td>
+            <td class="max-w-80 truncate px-2 py-1 font-medium" data-testid="job-title" title={job.title}>{job.title}{#if job.feedback}<span class="ml-1" data-testid="job-feedback-marker" title={job.feedback_note ?? 'Your rating'}>{JOB_RATING_EMOJI[job.feedback]}</span>{/if}</td>
             <td class="whitespace-nowrap px-2 py-1">{job.company_name}</td>
             <td class="max-w-40 truncate px-2 py-1 text-zinc-500" title={job.location}>{job.location}</td>
             <td class="whitespace-nowrap px-2 py-1 font-mono">{WORK_MODE_LABELS[job.work_mode]}</td>

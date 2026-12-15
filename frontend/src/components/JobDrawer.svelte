@@ -1,9 +1,9 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query'
   import { api } from '../api/client'
-  import { JOB_STATUSES, type ResumeOut } from '../api/types'
+  import { JOB_RATING_EMOJI, JOB_STATUSES, type JobRating, type ResumeOut } from '../api/types'
   import { WORK_MODE_LABELS, formatDate } from '../lib/format'
-  import { queryKeys, useSetJobStatus } from '../lib/queries'
+  import { queryKeys, useSetJobFeedback, useSetJobStatus } from '../lib/queries'
   import ApplyKit from './ApplyKit.svelte'
   import CompareView from './CompareView.svelte'
   import CoverLetter from './CoverLetter.svelte'
@@ -31,6 +31,7 @@
   }
 
   const setStatus = useSetJobStatus()
+  const setFeedback = useSetJobFeedback()
   const rescore = createMutation(() => ({
     mutationFn: () => api.rescoreJob(resumeId, jobId),
     onSuccess: (detail) => {
@@ -49,6 +50,25 @@
   const otherResumes = $derived(resumes.filter((resume) => resume.id !== resumeId))
   let compareWith = $state<number | null>(null)
   const detail = $derived(job.data)
+
+  let feedbackDraft = $state<{ rating: JobRating | null; note: string } | null>(null)
+  const savedFeedback = $derived({ rating: detail?.feedback ?? null, note: detail?.feedback_note ?? '' })
+  const yourTake = $derived(feedbackDraft ?? savedFeedback)
+  const feedbackChanged = $derived(
+    feedbackDraft !== null && (feedbackDraft.rating !== savedFeedback.rating || feedbackDraft.note !== savedFeedback.note),
+  )
+
+  $effect(() => {
+    void jobId
+    feedbackDraft = null
+  })
+
+  function saveFeedback() {
+    setFeedback.mutate(
+      { resumeId, jobId, rating: yourTake.rating, comment: yourTake.note },
+      { onSuccess: () => (feedbackDraft = null) },
+    )
+  }
 </script>
 
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !event.defaultPrevented && onclose()} />
@@ -104,9 +124,38 @@
           {rescore.isPending ? 'Re-scoring…' : 'Re-score'}
         </button>
       </div>
-      {#each [setStatus.error, rescore.error, overridePrefilter.error] as error, index (index)}
+      {#each [setStatus.error, setFeedback.error, rescore.error, overridePrefilter.error] as error, index (index)}
         {#if error}<p class="text-red-500" role="alert">{error.message}</p>{/if}
       {/each}
+
+      <section data-testid="job-feedback" class="space-y-2 rounded border border-zinc-200 p-2 dark:border-zinc-800">
+        <h3 class="label">Your take</h3>
+        <div class="flex flex-wrap items-center gap-2">
+          {#each ['up', 'down'] as const as rating (rating)}
+            <button
+              class="btn {yourTake.rating === rating ? '!border-sky-500 !bg-sky-500 !text-white' : ''}"
+              data-testid="job-feedback-{rating}"
+              aria-label={rating === 'up' ? 'Good fit' : 'Poor fit'}
+              aria-pressed={yourTake.rating === rating}
+              onclick={() => (feedbackDraft = { ...yourTake, rating: yourTake.rating === rating ? null : rating })}
+              >{JOB_RATING_EMOJI[rating]}</button
+            >
+          {/each}
+        </div>
+        <textarea
+          class="input h-16 text-xs"
+          data-testid="job-feedback-note"
+          aria-label="Why (optional)"
+          placeholder="Why? (optional)"
+          maxlength="500"
+          disabled={yourTake.rating === null}
+          value={yourTake.note}
+          oninput={(event) => (feedbackDraft = { ...yourTake, note: event.currentTarget.value })}
+        ></textarea>
+        <button class="btn-primary" data-testid="job-feedback-save" disabled={!feedbackChanged || setFeedback.isPending} onclick={saveFeedback}>
+          Save
+        </button>
+      </section>
 
       {#if !detail.prefilter_passed || detail.prefilter_override}
         <label class="flex items-center gap-2 rounded border border-amber-400 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">

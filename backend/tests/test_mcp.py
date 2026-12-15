@@ -39,6 +39,7 @@ EXPECTED_TOOLS = {
     "get_matches_based_on_criteria",
     "dismiss_job",
     "set_job_status",
+    "rate_job",
     "add_job",
     "add_to_watchlist",
     "start_sync",
@@ -329,6 +330,38 @@ async def test_dismiss_for_one_resume_leaves_the_other_alone(client, seeded):
     async with db.sessionmaker()() as s:
         rows = (await s.execute(select(JobStatus).where(JobStatus.job_id == job_id))).scalars().all()
     assert [(r.resume_id, r.status) for r in rows] == [(seeded["data"], "dismissed")]
+
+
+async def test_rate_job_records_feedback_without_touching_status(client, seeded):
+    job_id = seeded["jobs"][0]
+    await ok(client, "set_job_status", job_id=job_id, status="saved", resume="Quant")
+
+    rated = await ok(
+        client, "rate_job", job_id=job_id, rating="down", comment="Too much on-call", resume="Quant"
+    )
+
+    assert rated == {"job_id": job_id, "rating": "down", "resumes": ["Quant"]}
+    async with db.sessionmaker()() as s:
+        row = await s.get(JobStatus, (seeded["quant"], job_id))
+    assert (row.status, row.feedback, row.feedback_note) == ("saved", "down", "Too much on-call")
+    assert row.feedback_at is not None
+
+
+async def test_rate_job_without_a_resume_rates_for_all_active_resumes_and_null_clears(client, seeded):
+    job_id = seeded["jobs"][1]
+    both = await ok(client, "rate_job", job_id=job_id, rating="up")
+    assert set(both["resumes"]) == {"Quant", "Data"}
+
+    await ok(client, "rate_job", job_id=job_id, rating=None, resume="Data")
+    async with db.sessionmaker()() as s:
+        rows = (await s.execute(select(JobStatus).where(JobStatus.job_id == job_id))).scalars().all()
+    assert {(r.resume_id, r.feedback) for r in rows} == {(seeded["quant"], "up"), (seeded["data"], None)}
+
+
+async def test_rate_job_rejects_unknown_ratings_and_missing_jobs(client, seeded):
+    _, bad_rating = await call(client, "rate_job", job_id=seeded["jobs"][0], rating="meh")
+    message, missing = await call(client, "rate_job", job_id=9999, rating="up")
+    assert bad_rating and missing and "Job not found" in message
 
 
 async def test_dismissing_a_missing_job_is_a_tool_error(client, seeded):

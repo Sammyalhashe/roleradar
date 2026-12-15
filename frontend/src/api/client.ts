@@ -12,6 +12,7 @@ import type {
   JobCompare,
   JobDetail,
   JobList,
+  JobRating,
   JobSort,
   JobStatus,
   PrepOut,
@@ -151,6 +152,7 @@ export const api = {
   importResumeUrl: (fields: ResumeFromUrl) =>
     request<ResumeOut[]>('POST', '/api/resumes/from-url', { json: fields }),
   refreshResume: (id: number) => request<ResumeOut>('POST', `/api/resumes/${id}/refresh`),
+  refreshPreferences: (id: number) => request<ResumeOut>('POST', `/api/resumes/${id}/preferences/refresh`),
   updateResume: (id: number, patch: ResumeUpdate) =>
     request<ResumeOut>('PATCH', `/api/resumes/${id}`, { json: patch }),
   replaceResumeFile: (id: number, file: File) => {
@@ -173,6 +175,8 @@ export const api = {
   job: (resumeId: number, jobId: number) => request<JobDetail>('GET', jobPath(resumeId, jobId)),
   setJobStatus: (resumeId: number, jobId: number, status: JobStatus) =>
     request<JobDetail>('PUT', `${jobPath(resumeId, jobId)}/status`, { json: { status } }),
+  setJobFeedback: (resumeId: number, jobId: number, rating: JobRating | null, comment: string) =>
+    request<JobDetail>('PUT', `${jobPath(resumeId, jobId)}/feedback`, { json: { rating, comment } }),
   rescoreJob: (resumeId: number, jobId: number) =>
     request<JobDetail>('POST', `${jobPath(resumeId, jobId)}/rescore`),
   prep: (resumeId: number, jobId: number) => request<PrepOut | null>('GET', `${jobPath(resumeId, jobId)}/prep`),

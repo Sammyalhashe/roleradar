@@ -31,13 +31,13 @@ from roleradar.api.companies import _out as company_rows
 from roleradar.api.companies import add_company
 from roleradar.api.coverletter import get_letter, start_letter
 from roleradar.api.deps import active_provider_row, load_app_settings, provider_config, provider_out
-from roleradar.api.jobs import _detail, _rows_for_resume, _to_row, filter_and_sort, set_status
+from roleradar.api.jobs import _detail, _rows_for_resume, _to_row, filter_and_sort, set_feedback, set_status
 from roleradar.api.resumes import to_out as resume_out
 from roleradar.api.sync import latest_run
 from roleradar.config import get_settings
 from roleradar.ingest.normalize import normalize
 from roleradar.models import Company, Job, JobStatusValue, Provider, Resume, SyncRun, Verdict, WorkMode
-from roleradar.schemas import CompanyCreate, JobRow, JobSort, SyncRequest
+from roleradar.schemas import CompanyCreate, JobFeedback, JobRow, JobSort, SyncRequest
 from roleradar.scrapers.base import RawPosting
 from roleradar.scrapers.jsonld import extract_job_postings
 from roleradar.sync import orchestrator
@@ -465,6 +465,20 @@ async def dismiss_job(job_id: int, resume: int | str | None = None, reason: str 
 async def set_job_status(job_id: int, status: JobStatusValue, resume: int | str | None = None) -> str:
     """Set unreviewed/saved/applied/dismissed for one resume, or for all active resumes when none is given."""
     return await _apply_status(job_id, resume, status, None)
+
+
+@write_tool
+async def rate_job(
+    job_id: int, rating: JobFeedback | None, comment: str | None = None, resume: int | str | None = None
+) -> str:
+    """Thumbs up/down a job (null clears it) for one resume, or all active resumes when none is given.
+    Ratings are distilled into learned preferences that shape future scores; status is unaffected."""
+    async with db.sessionmaker()() as session:
+        await _require_job(session, job_id)
+        targets = await _target_resumes(session, resume)
+        for target in targets:
+            await set_feedback(session, target.id, job_id, rating, comment[:500] if comment else None)
+    return _json({"job_id": job_id, "rating": rating, "resumes": [r.label for r in targets]})
 
 
 async def _posting_for(

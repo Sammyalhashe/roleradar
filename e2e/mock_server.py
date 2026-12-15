@@ -42,6 +42,7 @@ PREP_COMPANY, PREP_COMPANY_SLUG = "Mock HFT", "mock-hft"
 PREP_CONCEPT = "C++ memory model"
 PREP_QUESTION = "Design a market data feed handler"
 PREP_FOCUS_ACTION = "Ask about the comp band early"
+PREFERENCES_NOTE = "- Avoid pure sales-engineering roles"
 COVER_LETTER_TEXT = "Dear Mock HFT,\n\nI have built kernel bypass gateways.\n\nSincerely,\nAlex Trader"
 APPLY_KIT_ESSAY = "I want to build fast gateways at Mock HFT."
 APPLY_KIT_GENDER_OPTIONS = (("8001", "Male"), ("8002", "Female"), ("8003", "Decline To Self Identify"))
@@ -235,6 +236,9 @@ def _chat_reply(world: MockWorld, authorization: str | None, payload: dict[str, 
         call.authorization, call.payload = authorization, payload
         world.llm_calls.append(call)
         message = {"role": "assistant", "content": json.dumps(result)}
+    elif "durable job preferences" in system:
+        world.llm_calls.append(LLMCall("preferences", authorization, payload))
+        message = {"role": "assistant", "content": json.dumps({"preferences": PREFERENCES_NOTE})}
     elif "job-discovery agent" in system:
         world.llm_calls.append(LLMCall("discovery", authorization, payload))
         message = _discovery_reply(messages, world.url)
