@@ -143,6 +143,18 @@ async def test_replacing_resume_file_marks_rankings_stale(client):
     assert row["ranking_stale"] is True
 
 
+async def test_stale_count_skips_jobs_ranking_will_never_revisit(client):
+    a = await _upload(client, "Trading", "resume text")
+    rerankable = await _add_job("Systems Engineer", "Jump")
+    excluded = await _add_job("Office Manager", "Jump", passed=False)
+    dismissed = await _add_job("Sales Engineer", "Jump")
+    for job in (rerankable, excluded, dismissed):
+        await _add_ranking(a, job, 70, "x")
+    await client.put(f"/api/resumes/{a['id']}/jobs/{dismissed}/status", json={"status": "dismissed"})
+
+    assert (await client.get(f"/api/resumes/{a['id']}")).json()["stale_ranking_count"] == 1
+
+
 async def test_provider_key_masked_and_never_returned(client, monkeypatch):
     from cryptography.fernet import Fernet
 

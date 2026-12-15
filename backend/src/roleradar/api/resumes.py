@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from roleradar.ai.tools import BlockedURLError, FetchError, FetchTooLargeError
 from roleradar.api.deps import Session, load_app_settings, require_active_provider
 from roleradar.config import get_settings
-from roleradar.models import Ranking, Resume
+from roleradar.models import Job, JobStatus, JobStatusValue, Ranking, Resume
 from roleradar.ranking import preferences, profile_hash
 from roleradar.resumes import SAMPLE_TYPES, SUPPORTED_TYPES, content_hash, extract_text, remote
 from roleradar.schemas import ResumeDefaults, ResumeFromUrl, ResumeOut, ResumeReorder, ResumeUpdate
@@ -68,9 +68,17 @@ def _store_file(filename: str, data: bytes) -> str:
 async def to_out(session: Session, resume: Resume) -> ResumeOut:
     current = profile_hash(resume, (await load_app_settings(session)).comp_baseline)
     fresh_jobs = select(Ranking.job_id).where(Ranking.resume_id == resume.id, Ranking.resume_hash == current)
+    dismissed = select(JobStatus.job_id).where(
+        JobStatus.resume_id == resume.id, JobStatus.status == JobStatusValue.dismissed
+    )
     stale = await session.scalar(
-        select(func.count(func.distinct(Ranking.job_id))).where(
-            Ranking.resume_id == resume.id, Ranking.job_id.not_in(fresh_jobs)
+        select(func.count(func.distinct(Ranking.job_id)))
+        .join(Job, Job.id == Ranking.job_id)
+        .where(
+            Ranking.resume_id == resume.id,
+            Ranking.job_id.not_in(fresh_jobs),
+            Job.prefilter_passed | Job.prefilter_override,
+            Ranking.job_id.not_in(dismissed),
         )
     )
     out = ResumeOut.model_validate(resume)

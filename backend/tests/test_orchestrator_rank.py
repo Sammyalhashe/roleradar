@@ -9,7 +9,7 @@ from roleradar.ai.providers.base import AgentResult, LLMProvider, ProviderConfig
 from roleradar.ai.providers.common import ProviderHTTPError, check_response
 from roleradar.api.deps import save_app_settings
 from roleradar.config import get_settings
-from roleradar.models import AppSetting, Company, Job, JobStatus, Provider, Resume, SyncRun
+from roleradar.models import AppSetting, Company, Job, JobStatus, Provider, Ranking, Resume, SyncRun
 from roleradar.schemas import AppSettingsOut, SyncRequest, SyncRunOut
 from roleradar.sync import orchestrator
 
@@ -424,6 +424,32 @@ async def test_selection_interleaves_companies_within_a_tier(engine):
         picked = await orchestrator._jobs_needing_rank(s, resume, "local", "m", 250_000, 4)
 
     assert [j.title for j in picked] == ["A1", "B1", "C1", "A2"]
+
+
+async def test_selection_rescores_stale_jobs_before_new_ones_within_a_tier(engine):
+    resume = await add_resume("A")
+    normal = await add_company("Aaa", "Trading")
+    high = await add_company("Hhh", "Trading", priority="high")
+    stale = await add_job("stale", normal, age_minutes=60)
+    await add_job("new", normal, age_minutes=0)
+    await add_job("high-new", high, age_minutes=90)
+    async with db.sessionmaker()() as s:
+        s.add(
+            Ranking(
+                resume_id=resume.id,
+                job_id=stale.id,
+                resume_hash="old-profile",
+                job_hash=stale.content_hash,
+                provider="local",
+                model="m",
+                fit_score=50,
+                verdict="Worth Applying",
+            )
+        )
+        await s.commit()
+        picked = await orchestrator._jobs_needing_rank(s, resume, "local", "m", 250_000, 3)
+
+    assert [j.title for j in picked] == ["high-new", "stale", "new"]
 
 
 async def test_interleaving_keeps_tier_order_and_groups_aggregator_jobs_by_name(engine):

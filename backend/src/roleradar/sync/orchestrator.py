@@ -466,20 +466,23 @@ def _has_description(job: Job) -> bool:
     return len(_plain_description(job.description or "").strip()) >= MIN_DESCRIPTION_CHARS
 
 
-def _interleave_by_company(rows: list[tuple[Job, int]]) -> list[tuple[Job, int]]:
-    """Tier order, then round-robin across companies so one prolific board cannot fill the cap."""
-    groups: dict[tuple[int, str], list[Job]] = {}
+def _interleave_by_company(
+    rows: list[tuple[Job, int]], rescore_first: set[int] = frozenset()
+) -> list[tuple[Job, int]]:
+    """Tier order (within a tier, jobs in rescore_first lead), then round-robin across companies so one
+    prolific board cannot fill the cap."""
+    groups: dict[tuple[int, bool, str], list[Job]] = {}
     for job, tier in rows:
-        groups.setdefault((tier, job.company_name.lower()), []).append(job)
+        groups.setdefault((tier, job.id not in rescore_first, job.company_name.lower()), []).append(job)
     for jobs in groups.values():
         jobs.sort(key=lambda j: j.id)
         jobs.sort(key=lambda j: (j.posted_at is not None, j.posted_at), reverse=True)
         jobs.sort(key=lambda j: j.first_seen_at, reverse=True)
     ordered = []
-    for tier in sorted({tier for tier, _ in groups}):
-        companies = [groups[key] for key in sorted(k for k in groups if k[0] == tier)]
+    for band in sorted({key[:2] for key in groups}):
+        companies = [groups[key] for key in sorted(k for k in groups if k[:2] == band)]
         for depth in range(max(len(jobs) for jobs in companies)):
-            ordered += [(jobs[depth], tier) for jobs in companies if depth < len(jobs)]
+            ordered += [(jobs[depth], band[0]) for jobs in companies if depth < len(jobs)]
     return ordered
 
 
@@ -520,7 +523,10 @@ async def _select_for_rank(
     ).all()
     unranked = [(job, t) for job, t in candidates if (job.id, job.content_hash) not in ranked]
     described = [(job, t) for job, t in unranked if _has_description(job)]
-    selected = _interleave_by_company(described)[:limit]
+    previously_scored = set(
+        await session.scalars(select(Ranking.job_id).where(Ranking.resume_id == resume.id).distinct())
+    )
+    selected = _interleave_by_company(described, previously_scored)[:limit]
     return _RankSelection(
         jobs=[job for job, _ in selected],
         eligible=len(candidates),
