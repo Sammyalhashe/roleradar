@@ -53,7 +53,8 @@
               pywebpush
               mcp
               python-docx
-              fpdf2
+              # fpdf2's test suite pulls in camelot-py and OpenCV, which are uncached and slow to build.
+              (fpdf2.overridePythonAttrs { doCheck = false; })
             ] ++ pythonPackages.uvicorn.optional-dependencies.standard
               ++ pythonPackages.sqlalchemy.optional-dependencies.asyncio;
             pythonRelaxDeps = true;
