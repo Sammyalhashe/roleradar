@@ -163,7 +163,7 @@ def parse_salary(text: str) -> tuple[str | None, int | None, int | None]:
 
 
 def _matched_text(match: re.Match) -> str:
-    return match.group(0)[: match.end("tail") - len(match.group("tail"))].strip()
+    return match.group(0)[: match.start("tail") - match.start()].strip()
 
 
 def detect_tech(text: str) -> list[str]:

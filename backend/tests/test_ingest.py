@@ -60,6 +60,19 @@ def test_parse_salary(text, low, high):
 
 
 @pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Compensation\n\nBase: $175,000—$225,000 USD\n\nAbout Us\n\nIMC is a r", "$175,000—$225,000"),
+        ("The range is 200,000 to 250,000 USD per year (or local equivalent).", "200,000 to 250,000 USD"),
+        ("The Base Salary is $250,000. This range is representative", "salary is $250,000"),
+    ],
+)
+def test_parse_salary_text_stops_at_the_amount(text, expected):
+    got, _, _ = parse_salary(text)
+    assert got is not None and got.lower() == expected.lower()
+
+
+@pytest.mark.parametrize(
     ("title", "expected"),
     [
         ("Senior C++ Engineer (R12345)", "senior c++ engineer"),
