@@ -1,9 +1,9 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from sqlalchemy import select
 
-from roleradar.api.deps import Session, load_app_settings
+from roleradar.api.deps import Session, attachment_response, load_app_settings
 from roleradar.models import InterviewPrep, InterviewPrepFocus, Job, Resume
-from roleradar.prep import runner
+from roleradar.prep import export, runner
 from roleradar.prep.leetcode import DATASET_CREDITS
 from roleradar.ranking import profile_hash
 from roleradar.schemas import PrepOut
@@ -79,3 +79,14 @@ async def build_focus(session: Session, resume_id: int, job_id: int) -> PrepOut:
     except Exception as e:  # noqa: BLE001 - provider errors come in many types
         raise HTTPException(502, f"Focus generation failed: {e}") from e
     return await _reloaded_out(session, resume_id, job_id)
+
+
+@router.get("/download")
+async def download_prep(session: Session, resume_id: int, job_id: int) -> Response:
+    resume, job = await _require(session, resume_id, job_id)
+    prep = await session.scalar(select(InterviewPrep).where(InterviewPrep.job_id == job_id))
+    if prep is None or prep.status != "ready":
+        raise HTTPException(404, "No interview prep to download")
+    content = export.prep_to_pdf(await _out(session, prep, resume, job), job, resume.label)
+    name = f"Interview Prep - {job.company_name} - {job.title}.pdf"
+    return attachment_response(content, name, "application/pdf")

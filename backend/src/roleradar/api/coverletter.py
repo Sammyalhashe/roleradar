@@ -1,11 +1,9 @@
-import re
 from typing import Literal
-from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Response
 from sqlalchemy import select
 
-from roleradar.api.deps import Session, load_app_settings
+from roleradar.api.deps import Session, attachment_response, load_app_settings
 from roleradar.coverletter import export, resume_fingerprint, runner
 from roleradar.models import CoverLetter, Job, Resume
 from roleradar.schemas import CoverLetterEdit, CoverLetterOut, CoverLetterRequest
@@ -117,6 +115,4 @@ async def download(
         if format == "docx"
         else export.to_pdf(letter.body)
     )
-    fallback = re.sub(r'["\\\x00-\x1f]|[^\x00-\x7f]', "_", name)
-    disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name)}"
-    return Response(content, media_type=MEDIA_TYPES[format], headers={"Content-Disposition": disposition})
+    return attachment_response(content, name, MEDIA_TYPES[format])

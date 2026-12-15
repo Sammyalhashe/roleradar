@@ -328,3 +328,29 @@ async def test_out_of_credit_is_reported_once_across_prep_sections(monkeypatch):
 
     failures = [n for n in pack.notes if "insufficient balance" in n]
     assert len(failures) == 1
+
+
+async def test_download_is_404_until_the_pack_is_ready(client, provider, datasets):
+    resume_id, job_id = await _setup()
+    assert (await client.get(f"{_path(resume_id, job_id)}/download")).status_code == 404
+    async with db.sessionmaker()() as s:
+        s.add(InterviewPrep(job_id=job_id, status="pending", job_hash="job-v1"))
+        await s.commit()
+    assert (await client.get(f"{_path(resume_id, job_id)}/download")).status_code == 404
+
+
+async def test_download_returns_the_pack_as_a_named_pdf(client, provider, datasets):
+    resume_id, job_id = await _setup()
+    await client.post(_path(resume_id, job_id))
+    await runner.wait_idle()
+    resp = await client.get(f"{_path(resume_id, job_id)}/download")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/pdf"
+    disposition = resp.headers["content-disposition"]
+    assert disposition.startswith("attachment")
+    assert "Interview Prep - Acme - Low-latency C++ Engineer.pdf" in disposition
+    assert resp.content[:4] == b"%PDF"
+
+
+async def test_download_of_unknown_resume_or_job_is_404(client):
+    assert (await client.get(f"{_path(999, 999)}/download")).status_code == 404

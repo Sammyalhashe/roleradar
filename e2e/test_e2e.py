@@ -1,3 +1,4 @@
+import io
 import json
 import re
 import time
@@ -5,6 +6,7 @@ from pathlib import Path
 
 import httpx
 from playwright.sync_api import Locator, Page, expect
+from pypdf import PdfReader
 
 from mock_server import (
     API_KEY,
@@ -298,6 +300,12 @@ def test_interview_prep_pack_shows_every_section(page: Page, api_app_url: str, m
     expect(page.get_by_test_id("prep-leetcode")).to_contain_text("Two Sum")
     expect(page.get_by_test_id("prep-focus")).to_contain_text(PREP_FOCUS_ACTION)
     expect(page.get_by_test_id("prep-note")).to_have_count(0)
+
+    with page.expect_download() as download_info:
+        page.get_by_test_id("prep-download").click()
+    pdf = Path(download_info.value.path()).read_bytes()
+    assert pdf[:4] == b"%PDF"
+    assert len(PdfReader(io.BytesIO(pdf)).get_fields() or {}) >= 4
 
 
 def test_cover_letter_is_written_edited_downloaded_and_regenerated(

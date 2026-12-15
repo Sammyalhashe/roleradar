@@ -1,6 +1,8 @@
+import re
 from typing import Annotated
+from urllib.parse import quote
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +15,12 @@ from roleradar.schemas import ApplicantProfile, AppSettingsOut, ProviderOut
 Session = Annotated[AsyncSession, Depends(get_session)]
 APP_SETTINGS_KEY = "app"
 APPLICANT_PROFILE_KEY = "applicant_profile"
+
+
+def attachment_response(content: bytes, name: str, media_type: str) -> Response:
+    fallback = re.sub(r'["\\\x00-\x1f]|[^\x00-\x7f]', "_", name)
+    disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name)}"
+    return Response(content, media_type=media_type, headers={"Content-Disposition": disposition})
 
 
 async def load_app_settings(session: AsyncSession) -> AppSettingsOut:

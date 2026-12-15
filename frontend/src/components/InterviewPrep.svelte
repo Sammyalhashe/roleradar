@@ -35,9 +35,14 @@
   <div class="flex items-center justify-between">
     <h3 class="label !mb-0">Interview prep</h3>
     {#if prep.data && prep.data.status !== 'pending'}
-      <button class="btn font-mono text-xs" data-testid="prep-regenerate" disabled={start.isPending} onclick={() => start.mutate(true)}>
-        Regenerate
-      </button>
+      <div class="flex items-center gap-2">
+        {#if prep.data.status === 'ready'}
+          <a class="btn font-mono text-xs" data-testid="prep-download" href={api.prepDownloadUrl(resumeId, jobId)} download>Download PDF ↓</a>
+        {/if}
+        <button class="btn font-mono text-xs" data-testid="prep-regenerate" disabled={start.isPending} onclick={() => start.mutate(true)}>
+          Regenerate
+        </button>
+      </div>
     {/if}
   </div>
 

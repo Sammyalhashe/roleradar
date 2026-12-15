@@ -192,6 +192,7 @@ export const api = {
     request<CoverLetterOut>('PUT', `${jobPath(resumeId, jobId)}/cover-letter`, { json: { body } }),
   coverLetterDownloadUrl: (resumeId: number, jobId: number, format: 'docx' | 'pdf') =>
     `${jobPath(resumeId, jobId)}/cover-letter/download?format=${format}`,
+  prepDownloadUrl: (resumeId: number, jobId: number) => `${jobPath(resumeId, jobId)}/prep/download`,
   applyKit: (resumeId: number, jobId: number) =>
     request<ApplyKitOut | null>('GET', `${jobPath(resumeId, jobId)}/apply-kit`),
   prepareApplyKit: (resumeId: number, jobId: number, force: boolean) =>
