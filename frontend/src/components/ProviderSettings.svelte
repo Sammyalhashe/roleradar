@@ -5,6 +5,7 @@
   import { queryKeys } from '../lib/queries'
   import { ui } from '../lib/ui.svelte'
   import AppSettingsForm from './AppSettingsForm.svelte'
+  import ApplicantProfileForm from './ApplicantProfileForm.svelte'
   import Modal from './Modal.svelte'
   import NotificationSettings from './NotificationSettings.svelte'
 
@@ -346,4 +347,7 @@
 
   <hr class="my-5 border-zinc-200 dark:border-zinc-800" />
   <AppSettingsForm />
+
+  <hr class="my-5 border-zinc-200 dark:border-zinc-800" />
+  <ApplicantProfileForm />
 </Modal>

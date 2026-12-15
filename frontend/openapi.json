@@ -107,6 +107,66 @@
         }
       }
     },
+    "/api/applicant-profile": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Applicant Profile",
+        "operationId": "get_applicant_profile_api_applicant_profile_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicantProfile"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Put Applicant Profile",
+        "operationId": "put_applicant_profile_api_applicant_profile_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicantProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicantProfile"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/resumes/defaults": {
       "get": {
         "tags": [
@@ -340,6 +400,44 @@
       }
     },
     "/api/resumes/{resume_id}/file": {
+      "get": {
+        "tags": [
+          "resumes"
+        ],
+        "summary": "Download Resume File",
+        "operationId": "download_resume_file_api_resumes__resume_id__file_get",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "resumes"
@@ -1495,6 +1593,190 @@
         }
       }
     },
+    "/api/resumes/{resume_id}/jobs/{job_id}/apply-kit": {
+      "get": {
+        "tags": [
+          "apply-kit"
+        ],
+        "summary": "Read Kit",
+        "operationId": "read_kit_api_resumes__resume_id__jobs__job_id__apply_kit_get",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ApplyKitOut"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Read Kit Api Resumes  Resume Id  Jobs  Job Id  Apply Kit Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "apply-kit"
+        ],
+        "summary": "Prepare Kit",
+        "operationId": "prepare_kit_api_resumes__resume_id__jobs__job_id__apply_kit_post",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ApplyKitRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyKitOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "apply-kit"
+        ],
+        "summary": "Save Edits",
+        "operationId": "save_edits_api_resumes__resume_id__jobs__job_id__apply_kit_put",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyKitEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyKitOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/companies": {
       "get": {
         "tags": [
@@ -2363,6 +2645,11 @@
             "minimum": 0.0,
             "title": "Min Credit Usd",
             "default": 0.5
+          },
+          "ashby_form_api": {
+            "type": "boolean",
+            "title": "Ashby Form Api",
+            "default": true
           }
         },
         "type": "object",
@@ -2417,6 +2704,465 @@
           "current_sync"
         ],
         "title": "AppStatus"
+      },
+      "ApplicantProfile": {
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "title": "First Name",
+            "default": ""
+          },
+          "last_name": {
+            "type": "string",
+            "title": "Last Name",
+            "default": ""
+          },
+          "preferred_name": {
+            "type": "string",
+            "title": "Preferred Name",
+            "default": ""
+          },
+          "pronouns": {
+            "type": "string",
+            "title": "Pronouns",
+            "default": ""
+          },
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "default": ""
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone",
+            "default": ""
+          },
+          "location": {
+            "type": "string",
+            "title": "Location",
+            "default": ""
+          },
+          "linkedin": {
+            "type": "string",
+            "title": "Linkedin",
+            "default": ""
+          },
+          "github": {
+            "type": "string",
+            "title": "Github",
+            "default": ""
+          },
+          "website": {
+            "type": "string",
+            "title": "Website",
+            "default": ""
+          },
+          "current_company": {
+            "type": "string",
+            "title": "Current Company",
+            "default": ""
+          },
+          "current_title": {
+            "type": "string",
+            "title": "Current Title",
+            "default": ""
+          },
+          "work_authorization_us": {
+            "type": "string",
+            "title": "Work Authorization Us",
+            "default": ""
+          },
+          "work_authorization_canada": {
+            "type": "string",
+            "title": "Work Authorization Canada",
+            "default": ""
+          },
+          "requires_sponsorship_us": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requires Sponsorship Us"
+          },
+          "requires_sponsorship_canada": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requires Sponsorship Canada"
+          },
+          "willing_to_relocate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Willing To Relocate"
+          },
+          "notice_period": {
+            "type": "string",
+            "title": "Notice Period",
+            "default": ""
+          },
+          "salary_expectation": {
+            "type": "string",
+            "title": "Salary Expectation",
+            "default": ""
+          },
+          "how_did_you_hear": {
+            "type": "string",
+            "title": "How Did You Hear",
+            "default": ""
+          },
+          "eeo_gender": {
+            "type": "string",
+            "title": "Eeo Gender",
+            "default": ""
+          },
+          "eeo_race_ethnicity": {
+            "type": "string",
+            "title": "Eeo Race Ethnicity",
+            "default": ""
+          },
+          "eeo_hispanic_latino": {
+            "type": "string",
+            "title": "Eeo Hispanic Latino",
+            "default": ""
+          },
+          "eeo_veteran_status": {
+            "type": "string",
+            "title": "Eeo Veteran Status",
+            "default": ""
+          },
+          "eeo_disability_status": {
+            "type": "string",
+            "title": "Eeo Disability Status",
+            "default": ""
+          },
+          "standard_answers": {
+            "items": {
+              "$ref": "#/components/schemas/StandardAnswer"
+            },
+            "type": "array",
+            "title": "Standard Answers",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "ApplicantProfile"
+      },
+      "ApplyAnswer": {
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Value",
+            "default": ""
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "low"
+            ],
+            "title": "Confidence",
+            "default": "high"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "edited": {
+            "type": "boolean",
+            "title": "Edited",
+            "default": false
+          },
+          "needs_you": {
+            "type": "boolean",
+            "title": "Needs You",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ApplyAnswer"
+      },
+      "ApplyKitEdit": {
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Answers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "answers"
+        ],
+        "title": "ApplyKitEdit"
+      },
+      "ApplyKitOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "job_id": {
+            "type": "integer",
+            "title": "Job Id"
+          },
+          "resume_id": {
+            "type": "integer",
+            "title": "Resume Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "ready",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ats": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ats"
+          },
+          "apply_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Url"
+          },
+          "coverage_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Note"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/ApplyQuestion"
+            },
+            "type": "array",
+            "title": "Questions"
+          },
+          "answers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ApplyAnswer"
+            },
+            "type": "object",
+            "title": "Answers"
+          },
+          "files": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Files"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "job_id",
+          "resume_id",
+          "status",
+          "error",
+          "ats",
+          "apply_url",
+          "coverage_note",
+          "questions",
+          "answers",
+          "files",
+          "provider",
+          "model",
+          "stale",
+          "updated_at"
+        ],
+        "title": "ApplyKitOut"
+      },
+      "ApplyKitRequest": {
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ApplyKitRequest"
+      },
+      "ApplyOption": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "ApplyOption"
+      },
+      "ApplyQuestion": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": false
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "textarea",
+              "select",
+              "multiselect",
+              "file"
+            ],
+            "title": "Kind",
+            "default": "text"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ApplyOption"
+            },
+            "type": "array",
+            "title": "Options",
+            "default": []
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "custom",
+              "location",
+              "demographic",
+              "compliance"
+            ],
+            "title": "Group",
+            "default": "custom"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "ApplyQuestion"
       },
       "Body_replace_resume_file_api_resumes__resume_id__file_put": {
         "properties": {
@@ -4491,6 +5237,22 @@
         },
         "type": "object",
         "title": "ResumeUpdate"
+      },
+      "StandardAnswer": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "title": "Question",
+            "default": ""
+          },
+          "answer": {
+            "type": "string",
+            "title": "Answer",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "StandardAnswer"
       },
       "SyncRequest": {
         "properties": {

@@ -3,6 +3,10 @@ import type { components } from './schema'
 type S = components['schemas']
 
 export type AppSettings = S['AppSettingsOut']
+export type ApplicantProfile = S['ApplicantProfile']
+export type ApplyAnswer = S['ApplyAnswer']
+export type ApplyKitOut = S['ApplyKitOut']
+export type ApplyQuestion = S['ApplyQuestion']
 export type AppStatus = S['AppStatus']
 export type BuzzwordDecode = S['BuzzwordDecode']
 export type CompanyCreate = S['CompanyCreate']

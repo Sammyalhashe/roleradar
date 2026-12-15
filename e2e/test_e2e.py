@@ -8,6 +8,7 @@ from playwright.sync_api import Locator, Page, expect
 
 from mock_server import (
     API_KEY,
+    APPLY_KIT_ESSAY,
     COVER_LETTER_TEXT,
     DISCOVERED_TITLE,
     MODEL,
@@ -352,6 +353,132 @@ def test_cover_letter_is_written_edited_downloaded_and_regenerated(
     regenerated = mock_world.calls_of("cover_letter")[-1].payload
     assert "Revise this draft: shorter, lead with the gateway" in json.dumps(regenerated)
     assert "My edited letter." in json.dumps(regenerated)
+
+
+def test_apply_kit_drafts_answers_keeps_edits_and_marks_applied(
+    page: Page, api_app_url: str, mock_world: MockWorld
+) -> None:
+    api = httpx.Client(base_url=api_app_url, timeout=10)
+    api.post(
+        "/api/providers",
+        json={
+            "type": "local",
+            "name": "E2E Mock",
+            "base_url": f"{mock_world.url}/v1",
+            "model": MODEL,
+            "api_key": API_KEY,
+        },
+    ).raise_for_status()
+    resume = api.post(
+        "/api/resumes",
+        files={"file": ("kit.txt", b"Alex Trader alex@kit.example C++ kernel bypass engineer", "text/plain")},
+        data={"label": "Kit Resume"},
+    )
+    resume.raise_for_status()
+    api.post("/api/sync", json={"scrape": True, "discover": False, "rank": True}).raise_for_status()
+    assert wait_for_sync(api_app_url)["status"] == "succeeded"
+
+    page.goto(api_app_url)
+    select_tab(page, "Kit Resume")
+    page.get_by_test_id("open-provider-settings").click()
+    page.get_by_test_id("profile-first-name").fill("Alex")
+    page.get_by_test_id("profile-last-name").fill("Trader")
+    page.get_by_test_id("profile-email").fill("alex@kit.example")
+    page.get_by_test_id("profile-eeo-gender").fill("Male")
+    page.get_by_test_id("profile-save").click()
+    expect(page.get_by_test_id("profile-saved")).to_be_visible()
+    page.get_by_test_id("provider-modal-close").click()
+
+    job_row = page.get_by_test_id("job-row").filter(has_text=TRADING_TOP_TITLE)
+    job_row.click()
+    page.get_by_test_id("apply-kit-start").click()
+    expect(page.get_by_test_id("apply-kit-answer-first_name")).to_have_value("Alex", timeout=20_000)
+    expect(page.get_by_test_id("apply-kit-answer-email")).to_have_value("alex@kit.example")
+    expect(page.get_by_test_id("apply-kit-answer-demographic_7001")).to_have_value("8001")
+    essay = page.get_by_test_id("apply-kit-answer-question_5001")
+    expect(essay).to_have_value(APPLY_KIT_ESSAY)
+    expect(page.get_by_test_id("apply-kit-low-question_5002")).to_contain_text("Check this one")
+    expect(page.get_by_test_id("apply-kit-needs-you-question_5003")).to_contain_text(
+        "Read and tick this yourself"
+    )
+
+    kit_prompt = json.dumps(mock_world.calls_of("apply_kit")[-1].payload)
+    assert "alex@kit.example" not in kit_prompt and "Male" not in kit_prompt
+    assert "arbitration" not in kit_prompt and "question_5003" not in kit_prompt
+
+    essay.fill("My edited answer.")
+    page.get_by_test_id("apply-kit-save").click()
+    expect(page.get_by_test_id("apply-kit-save")).to_be_disabled()
+    page.reload()
+    job_row.click()
+    expect(page.get_by_test_id("apply-kit-answer-question_5001")).to_have_value("My edited answer.")
+
+    page.get_by_test_id("apply-kit-mark-applied").click()
+    expect(page.get_by_test_id("apply-kit-mark-applied")).to_be_disabled()
+    resume_id = resume.json()["id"]
+    jobs = httpx.get(f"{api_app_url}/api/resumes/{resume_id}/jobs", timeout=10).json()["items"]
+    target = next(j for j in jobs if j["title"] == TRADING_TOP_TITLE)
+    assert target["status"] == "applied"
+
+
+def test_ashby_kit_reads_job_questions_and_leaves_acknowledgements_to_the_user(
+    api_app_url: str, mock_world: MockWorld
+) -> None:
+    api = httpx.Client(base_url=api_app_url, timeout=10)
+    api.post(
+        "/api/providers",
+        json={
+            "type": "local",
+            "name": "E2E Mock",
+            "base_url": f"{mock_world.url}/v1",
+            "model": MODEL,
+            "api_key": API_KEY,
+        },
+    ).raise_for_status()
+    resume = api.post(
+        "/api/resumes",
+        files={"file": ("ashby.txt", b"Rust Solana validator engineer", "text/plain")},
+        data={"label": "Ashby Kit"},
+    )
+    resume.raise_for_status()
+    resume_id = resume.json()["id"]
+    api.put(
+        "/api/applicant-profile",
+        json={
+            "first_name": "Sam",
+            "last_name": "Chain",
+            "email": "sam@chain.example",
+            "eeo_veteran_status": "Decline to self-identify",
+        },
+    ).raise_for_status()
+    api.post("/api/sync", json={"scrape": True, "discover": False, "rank": True}).raise_for_status()
+    assert wait_for_sync(api_app_url)["status"] == "succeeded"
+    jobs = api.get(f"/api/resumes/{resume_id}/jobs").json()["items"]
+    job_id = next(j["id"] for j in jobs if j["title"] == CRYPTO_TOP_TITLE)
+
+    api.post(f"/api/resumes/{resume_id}/jobs/{job_id}/apply-kit", json={}).raise_for_status()
+    deadline = time.monotonic() + 30
+    while (kit := api.get(f"/api/resumes/{resume_id}/jobs/{job_id}/apply-kit").json())["status"] == "pending":
+        assert time.monotonic() < deadline, "apply kit stayed pending"
+        time.sleep(0.3)
+
+    assert kit["status"] == "ready", kit
+    assert kit["ats"] == "ashby" and kit["apply_url"].endswith("/application")
+    assert {q["key"] for q in kit["questions"]} == {
+        "_systemfield_name",
+        "_systemfield_email",
+        "_systemfield_resume",
+        "ashby-why",
+        "ashby-ack",
+        "ashby-vet",
+    }
+    answers = kit["answers"]
+    assert answers["_systemfield_name"]["value"] == "Sam Chain"
+    assert answers["ashby-vet"]["value"] == "v3"
+    assert answers["ashby-ack"]["needs_you"] is True and answers["ashby-ack"]["value"] == []
+    kit_prompt = json.dumps(mock_world.calls_of("apply_kit")[-1].payload)
+    assert "ashby-why" in kit_prompt
+    assert "arbitration" not in kit_prompt and "sam@chain.example" not in kit_prompt
 
 
 def test_app_is_installable_and_offers_notifications(page: Page, api_app_url: str) -> None:

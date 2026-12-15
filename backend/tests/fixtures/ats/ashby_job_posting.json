@@ -1,0 +1,67 @@
+{
+  "data": {
+    "jobPosting": {
+      "id": "uuid-1",
+      "title": "Senior Rust Engineer",
+      "applicationForm": {
+        "sections": [
+          {
+            "title": null,
+            "fieldEntries": [
+              {"isRequired": true, "field": {"type": "String", "path": "_systemfield_name", "title": "Name"}},
+              {"isRequired": true, "field": {"type": "Email", "path": "_systemfield_email", "title": "Email"}},
+              {"isRequired": true, "field": {"type": "File", "path": "_systemfield_resume", "title": "Resume"}},
+              {"isRequired": false, "field": {"type": "Location", "path": "_systemfield_location", "title": "Location"}},
+              {"isRequired": false, "field": {"type": "String", "path": "path-linkedin", "title": "LinkedIn profile"}},
+              {"isRequired": true, "field": {"type": "LongText", "path": "path-why", "title": "Why do you want to work here?"}},
+              {"isRequired": true, "field": {"type": "Boolean", "path": "path-auth", "title": "Are you legally authorized to work in the United States?"}},
+              {
+                "isRequired": false,
+                "field": {
+                  "type": "ValueSelect",
+                  "path": "path-source",
+                  "title": "How did you hear about us?",
+                  "selectableValues": [{"label": "Referral", "value": "ref"}, {"label": "Job board", "value": "board"}]
+                }
+              },
+              {"isRequired": false, "field": {"type": "Date", "path": "path-start", "title": "Earliest start date"}},
+              {
+                "isRequired": true,
+                "field": {
+                  "type": "MultiValueSelect",
+                  "path": "path-arbitration",
+                  "title": "I acknowledge and agree to the Arbitration Agreement",
+                  "selectableValues": [{"label": "I acknowledge", "value": "ack"}]
+                }
+              },
+              {"isRequired": false, "field": {"type": "Hologram", "path": "path-odd", "title": "Something new"}}
+            ]
+          }
+        ]
+      },
+      "surveyForms": [
+        {
+          "sections": [
+            {
+              "fieldEntries": [
+                {
+                  "isRequired": false,
+                  "field": {
+                    "type": "ValueSelect",
+                    "path": "path-veteran",
+                    "title": "Veteran Status",
+                    "selectableValues": [
+                      {"label": "I am not a protected veteran", "value": "v1"},
+                      {"label": "I identify as a protected veteran", "value": "v2"},
+                      {"label": "I decline to self-identify", "value": "v3"}
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

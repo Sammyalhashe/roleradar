@@ -8,10 +8,11 @@ from roleradar import secrets_store
 from roleradar.ai.providers import LLMProvider, ProviderConfig, build_provider
 from roleradar.db import get_session
 from roleradar.models import AppSetting, Provider
-from roleradar.schemas import AppSettingsOut, ProviderOut
+from roleradar.schemas import ApplicantProfile, AppSettingsOut, ProviderOut
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 APP_SETTINGS_KEY = "app"
+APPLICANT_PROFILE_KEY = "applicant_profile"
 
 
 async def load_app_settings(session: AsyncSession) -> AppSettingsOut:
@@ -23,6 +24,20 @@ async def save_app_settings(session: AsyncSession, value: AppSettingsOut) -> Non
     row = await session.get(AppSetting, APP_SETTINGS_KEY)
     if row is None:
         session.add(AppSetting(key=APP_SETTINGS_KEY, value=value.model_dump()))
+    else:
+        row.value = value.model_dump()
+    await session.commit()
+
+
+async def load_applicant_profile(session: AsyncSession) -> ApplicantProfile:
+    row = await session.get(AppSetting, APPLICANT_PROFILE_KEY)
+    return ApplicantProfile.model_validate(row.value) if row else ApplicantProfile()
+
+
+async def save_applicant_profile(session: AsyncSession, value: ApplicantProfile) -> None:
+    row = await session.get(AppSetting, APPLICANT_PROFILE_KEY)
+    if row is None:
+        session.add(AppSetting(key=APPLICANT_PROFILE_KEY, value=value.model_dump()))
     else:
         row.value = value.model_dump()
     await session.commit()

@@ -1,5 +1,7 @@
 import type {
   AppSettings,
+  ApplicantProfile,
+  ApplyKitOut,
   AppStatus,
   CompanyCreate,
   CompanyOut,
@@ -138,6 +140,10 @@ export const api = {
   settings: () => request<AppSettings>('GET', '/api/settings'),
   saveSettings: (settings: AppSettings) => request<AppSettings>('PUT', '/api/settings', { json: settings }),
 
+  applicantProfile: () => request<ApplicantProfile>('GET', '/api/applicant-profile'),
+  saveApplicantProfile: (profile: ApplicantProfile) =>
+    request<ApplicantProfile>('PUT', '/api/applicant-profile', { json: profile }),
+
   resumeDefaults: () => request<ResumeDefaults>('GET', '/api/resumes/defaults'),
   resumes: () => request<ResumeOut[]>('GET', '/api/resumes'),
   uploadResume: (fields: ResumeUploadFields) =>
@@ -182,6 +188,12 @@ export const api = {
     request<CoverLetterOut>('PUT', `${jobPath(resumeId, jobId)}/cover-letter`, { json: { body } }),
   coverLetterDownloadUrl: (resumeId: number, jobId: number, format: 'docx' | 'pdf') =>
     `${jobPath(resumeId, jobId)}/cover-letter/download?format=${format}`,
+  applyKit: (resumeId: number, jobId: number) =>
+    request<ApplyKitOut | null>('GET', `${jobPath(resumeId, jobId)}/apply-kit`),
+  prepareApplyKit: (resumeId: number, jobId: number, force: boolean) =>
+    request<ApplyKitOut>('POST', `${jobPath(resumeId, jobId)}/apply-kit`, { json: { force } }),
+  saveApplyKit: (resumeId: number, jobId: number, answers: Record<string, string | string[]>) =>
+    request<ApplyKitOut>('PUT', `${jobPath(resumeId, jobId)}/apply-kit`, { json: { answers } }),
   compareJob: (jobId: number, a: number, b: number) =>
     request<JobCompare>('GET', `/api/jobs/${jobId}/compare?a=${a}&b=${b}`),
   overridePrefilter: (jobId: number, override: boolean) =>

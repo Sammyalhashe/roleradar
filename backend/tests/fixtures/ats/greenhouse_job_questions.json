@@ -1,0 +1,312 @@
+{
+  "id": 4001,
+  "title": "Senior C++ Engineer",
+  "absolute_url": "https://boards.greenhouse.io/acme/jobs/4001",
+  "questions": [
+    {
+      "label": "First Name",
+      "required": true,
+      "fields": [
+        {
+          "name": "first_name",
+          "type": "input_text",
+          "values": []
+        }
+      ]
+    },
+    {
+      "label": "Last Name",
+      "required": true,
+      "fields": [
+        {
+          "name": "last_name",
+          "type": "input_text",
+          "values": []
+        }
+      ]
+    },
+    {
+      "label": "Email",
+      "required": true,
+      "fields": [
+        {
+          "name": "email",
+          "type": "input_text",
+          "values": []
+        }
+      ]
+    },
+    {
+      "label": "Phone",
+      "required": false,
+      "fields": [
+        {
+          "name": "phone",
+          "type": "input_text",
+          "values": []
+        }
+      ]
+    },
+    {
+      "label": "Resume/CV",
+      "required": true,
+      "fields": [
+        {
+          "name": "resume",
+          "type": "input_file",
+          "values": []
+        },
+        {
+          "name": "resume_text",
+          "type": "textarea",
+          "values": []
+        }
+      ]
+    },
+    {
+      "label": "Cover Letter",
+      "required": false,
+      "fields": [
+        {
+          "name": "cover_letter",
+          "type": "input_file",
+          "values": []
+        }
+      ]
+    },
+    {
+      "label": "LinkedIn Profile",
+      "required": false,
+      "fields": [
+        {
+          "name": "question_1001",
+          "type": "input_text",
+          "values": []
+        }
+      ]
+    },
+    {
+      "label": "Why do you want to work here?",
+      "required": true,
+      "fields": [
+        {
+          "name": "question_1002",
+          "type": "textarea",
+          "values": []
+        }
+      ]
+    },
+    {
+      "label": "Are you legally authorized to work in the United States?",
+      "required": true,
+      "fields": [
+        {
+          "name": "question_1003",
+          "type": "multi_value_single_select",
+          "values": [
+            {
+              "value": 1,
+              "label": "Yes"
+            },
+            {
+              "value": 0,
+              "label": "No"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "Which languages have you shipped in production?",
+      "required": false,
+      "fields": [
+        {
+          "name": "question_1004",
+          "type": "multi_value_multi_select",
+          "values": [
+            {
+              "value": 11,
+              "label": "C++"
+            },
+            {
+              "value": 12,
+              "label": "Rust"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "I acknowledge that I have read the Privacy Policy and consent to the processing of my data",
+      "required": true,
+      "fields": [
+        {
+          "name": "question_1005",
+          "type": "multi_value_multi_select",
+          "values": [
+            {
+              "value": 1,
+              "label": "I acknowledge"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "Do you authorize us to run a background check?",
+      "required": true,
+      "fields": [
+        {
+          "name": "question_1006",
+          "type": "multi_value_single_select",
+          "values": [
+            {
+              "value": 1,
+              "label": "Yes"
+            },
+            {
+              "value": 0,
+              "label": "No"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "Tracking",
+      "required": false,
+      "fields": [
+        {
+          "name": "tracking",
+          "type": "input_hidden",
+          "values": []
+        }
+      ]
+    }
+  ],
+  "location_questions": [
+    {
+      "label": "Location (City)",
+      "required": true,
+      "fields": [
+        {
+          "name": "job_application_location",
+          "type": "input_text",
+          "values": []
+        }
+      ]
+    }
+  ],
+  "demographic_questions": {
+    "header": "Voluntary self-identification",
+    "description": "Optional.",
+    "questions": [
+      {
+        "id": 501,
+        "label": "Gender",
+        "required": false,
+        "type": "multi_value_single_select",
+        "answer_options": [
+          {
+            "id": 9001,
+            "label": "Male",
+            "free_form": false
+          },
+          {
+            "id": 9002,
+            "label": "Female",
+            "free_form": false
+          },
+          {
+            "id": 9003,
+            "label": "Decline To Self Identify",
+            "free_form": false
+          }
+        ]
+      },
+      {
+        "id": 502,
+        "label": "Race",
+        "required": false,
+        "type": "multi_value_multi_select",
+        "answer_options": [
+          {
+            "id": 9101,
+            "label": "White",
+            "free_form": false
+          },
+          {
+            "id": 9102,
+            "label": "Asian",
+            "free_form": false
+          },
+          {
+            "id": 9103,
+            "label": "Decline To Self Identify",
+            "free_form": false
+          }
+        ]
+      }
+    ]
+  },
+  "compliance": [
+    {
+      "type": "eeoc",
+      "description": "Voluntary",
+      "questions": [
+        {
+          "label": "Veteran Status",
+          "required": false,
+          "fields": [
+            {
+              "name": "veteran_status",
+              "type": "multi_value_single_select",
+              "values": [
+                {
+                  "value": 1,
+                  "label": "I am not a protected veteran"
+                },
+                {
+                  "value": 2,
+                  "label": "I identify as one or more of the classifications of protected veteran"
+                },
+                {
+                  "value": 3,
+                  "label": "I don't wish to answer"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Disability Status",
+          "required": false,
+          "fields": [
+            {
+              "name": "disability_status",
+              "type": "multi_value_single_select",
+              "values": [
+                {
+                  "value": 1,
+                  "label": "Yes, I have a disability, or have had one in the past"
+                },
+                {
+                  "value": 2,
+                  "label": "No, I do not have a disability and have not had one in the past"
+                },
+                {
+                  "value": 3,
+                  "label": "I do not want to answer"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "garbage",
+    {
+      "questions": "not a list"
+    }
+  ]
+}

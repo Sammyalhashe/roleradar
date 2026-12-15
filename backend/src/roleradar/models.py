@@ -229,6 +229,28 @@ class CoverLetter(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class ApplyKit(Base):
+    __tablename__ = "apply_kits"
+    __table_args__ = (UniqueConstraint("job_id", "resume_id", name="uq_apply_kit"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
+    resume_id: Mapped[int] = mapped_column(ForeignKey("resumes.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    error: Mapped[str | None] = mapped_column(Text)
+    ats: Mapped[str | None] = mapped_column(String(20))
+    apply_url: Mapped[str | None] = mapped_column(String(1024))
+    coverage_note: Mapped[str | None] = mapped_column(Text)
+    questions: Mapped[list[dict[str, Any]]] = mapped_column(default=list)
+    answers: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    job_hash: Mapped[str] = mapped_column(String(64), default="")
+    profile_hash: Mapped[str] = mapped_column(String(64), default="")
+    provider: Mapped[str | None] = mapped_column(String(20))
+    model: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class Provider(Base):
     __tablename__ = "providers"
 

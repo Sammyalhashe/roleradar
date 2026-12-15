@@ -32,6 +32,7 @@ class Settings(BaseSettings):
 
     greenhouse_base: str = "https://boards-api.greenhouse.io"
     ashby_base: str = "https://api.ashbyhq.com"
+    ashby_jobs_base: str = "https://jobs.ashbyhq.com"
     lever_base: str = "https://api.lever.co"
     hn_algolia_base: str = "https://hn.algolia.com"
     builtin_base: str = "https://builtin.com"

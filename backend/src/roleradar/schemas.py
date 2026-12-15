@@ -188,6 +188,88 @@ class CoverLetterOut(BaseModel):
     updated_at: datetime
 
 
+class StandardAnswer(BaseModel):
+    question: str = ""
+    answer: str = ""
+
+
+class ApplicantProfile(BaseModel):
+    first_name: str = ""
+    last_name: str = ""
+    preferred_name: str = ""
+    pronouns: str = ""
+    email: str = ""
+    phone: str = ""
+    location: str = ""
+    linkedin: str = ""
+    github: str = ""
+    website: str = ""
+    current_company: str = ""
+    current_title: str = ""
+    work_authorization_us: str = ""
+    work_authorization_canada: str = ""
+    requires_sponsorship_us: bool | None = None
+    requires_sponsorship_canada: bool | None = None
+    willing_to_relocate: bool | None = None
+    notice_period: str = ""
+    salary_expectation: str = ""
+    how_did_you_hear: str = ""
+    eeo_gender: str = ""
+    eeo_race_ethnicity: str = ""
+    eeo_hispanic_latino: str = ""
+    eeo_veteran_status: str = ""
+    eeo_disability_status: str = ""
+    standard_answers: list[StandardAnswer] = []
+
+
+class ApplyOption(BaseModel):
+    value: str
+    label: str
+
+
+class ApplyQuestion(BaseModel):
+    key: str
+    label: str
+    required: bool = False
+    kind: Literal["text", "textarea", "select", "multiselect", "file"] = "text"
+    options: list[ApplyOption] = []
+    group: Literal["standard", "custom", "location", "demographic", "compliance"] = "custom"
+
+
+class ApplyAnswer(BaseModel):
+    value: str | list[str] = ""
+    confidence: Literal["high", "low"] = "high"
+    note: str = ""
+    edited: bool = False
+    needs_you: bool = False
+
+
+class ApplyKitRequest(BaseModel):
+    force: bool = False
+
+
+class ApplyKitEdit(BaseModel):
+    answers: dict[str, str | list[str]]
+
+
+class ApplyKitOut(BaseModel):
+    id: int
+    job_id: int
+    resume_id: int
+    status: Literal["pending", "ready", "failed"]
+    error: str | None
+    ats: str | None
+    apply_url: str | None
+    coverage_note: str | None
+    questions: list[ApplyQuestion]
+    answers: dict[str, ApplyAnswer]
+    files: dict[str, str | None]
+    provider: str | None
+    model: str | None
+    stale: bool
+    updated_at: datetime
+
+
 class PrepOut(BaseModel):
     id: int
     job_id: int
@@ -368,6 +450,7 @@ class AppSettingsOut(BaseModel):
     max_rank_per_sync: int = 200
     notify_min_fit: int | None = Field(default=80, ge=0, le=100)
     min_credit_usd: float = Field(default=0.5, ge=0)
+    ashby_form_api: bool = True
 
 
 class PushKeyOut(BaseModel):

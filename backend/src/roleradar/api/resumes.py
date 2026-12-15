@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 
 from roleradar.ai.tools import BlockedURLError, FetchError, FetchTooLargeError
@@ -131,6 +132,14 @@ async def upload_resume(
 @router.get("/{resume_id}", response_model=ResumeOut)
 async def get_resume(session: Session, resume_id: int) -> ResumeOut:
     return await to_out(session, await get_resume_or_404(session, resume_id))
+
+
+@router.get("/{resume_id}/file")
+async def download_resume_file(session: Session, resume_id: int) -> FileResponse:
+    resume = await get_resume_or_404(session, resume_id)
+    if not await asyncio.to_thread(Path(resume.file_path).is_file):
+        raise HTTPException(404, "Resume file is missing")
+    return FileResponse(resume.file_path, filename=resume.filename)
 
 
 @router.patch("/{resume_id}", response_model=ResumeOut)

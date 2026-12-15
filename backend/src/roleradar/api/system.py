@@ -7,11 +7,13 @@ from roleradar.api.deps import (
     Session,
     active_provider_row,
     load_app_settings,
+    load_applicant_profile,
     provider_out,
     save_app_settings,
+    save_applicant_profile,
 )
 from roleradar.models import Company, Job, Resume, SyncRun
-from roleradar.schemas import AppSettingsOut, AppStatus, Health, SyncRunOut
+from roleradar.schemas import ApplicantProfile, AppSettingsOut, AppStatus, Health, SyncRunOut
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -43,4 +45,15 @@ async def get_app_settings(session: Session) -> AppSettingsOut:
 @router.put("/settings", response_model=AppSettingsOut)
 async def put_app_settings(session: Session, body: AppSettingsOut) -> AppSettingsOut:
     await save_app_settings(session, body)
+    return body
+
+
+@router.get("/applicant-profile", response_model=ApplicantProfile)
+async def get_applicant_profile(session: Session) -> ApplicantProfile:
+    return await load_applicant_profile(session)
+
+
+@router.put("/applicant-profile", response_model=ApplicantProfile)
+async def put_applicant_profile(session: Session, body: ApplicantProfile) -> ApplicantProfile:
+    await save_applicant_profile(session, body)
     return body

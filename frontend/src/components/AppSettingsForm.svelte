@@ -79,6 +79,9 @@
         <label class="flex items-center gap-2"><input type="checkbox" bind:checked={draft.prefilter_enabled} /> Title prefilter</label>
         <label class="flex items-center gap-2"><input type="checkbox" bind:checked={draft.prefilter_require_engineering} /> Require engineering role</label>
         <label class="flex items-center gap-2"><input type="checkbox" bind:checked={draft.discovery_enabled} /> AI company discovery</label>
+        <label class="flex items-center gap-2"
+          ><input type="checkbox" data-testid="set-ashby-form-api" bind:checked={draft.ashby_form_api} /> Read Ashby application questions (unofficial API)</label
+        >
       </div>
       <div class="col-span-2 max-md:col-span-1">
         <label class="label" for="set-patterns">Exclude title patterns (one per line)</label>

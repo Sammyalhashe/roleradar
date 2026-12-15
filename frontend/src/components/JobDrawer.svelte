@@ -4,6 +4,7 @@
   import { JOB_STATUSES, type ResumeOut } from '../api/types'
   import { WORK_MODE_LABELS, formatDate } from '../lib/format'
   import { queryKeys, useSetJobStatus } from '../lib/queries'
+  import ApplyKit from './ApplyKit.svelte'
   import CompareView from './CompareView.svelte'
   import CoverLetter from './CoverLetter.svelte'
   import InterviewPrep from './InterviewPrep.svelte'
@@ -127,6 +128,8 @@
       <RankingDetail ranking={detail.ranking ?? null} />
 
       <InterviewPrep {resumeId} {jobId} />
+
+      <ApplyKit {resumeId} {jobId} applied={detail.status === 'applied'} />
 
       <CoverLetter {resumeId} {jobId} hasSample={resumes.find((r) => r.id === resumeId)?.has_cover_letter_sample ?? false} />
 

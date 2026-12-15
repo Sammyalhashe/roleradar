@@ -75,6 +75,7 @@ def launch_app(mock_world: MockWorld, data_dir: Path) -> Iterator[str]:
         "ROLERADAR_DISABLE_PLAYWRIGHT": "1",
         "ROLERADAR_GREENHOUSE_BASE": mock_world.url,
         "ROLERADAR_ASHBY_BASE": mock_world.url,
+        "ROLERADAR_ASHBY_JOBS_BASE": mock_world.url,
         "ROLERADAR_LEVER_BASE": mock_world.url,
         "ROLERADAR_HN_ALGOLIA_BASE": mock_world.url,
         "ROLERADAR_BUILTIN_BASE": mock_world.url,

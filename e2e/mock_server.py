@@ -43,6 +43,8 @@ PREP_CONCEPT = "C++ memory model"
 PREP_QUESTION = "Design a market data feed handler"
 PREP_FOCUS_ACTION = "Ask about the comp band early"
 COVER_LETTER_TEXT = "Dear Mock HFT,\n\nI have built kernel bypass gateways.\n\nSincerely,\nAlex Trader"
+APPLY_KIT_ESSAY = "I want to build fast gateways at Mock HFT."
+APPLY_KIT_GENDER_OPTIONS = (("8001", "Male"), ("8002", "Female"), ("8003", "Decline To Self Identify"))
 LEETCODE_LIQUIDSLR_CSV = (
     "Difficulty,Title,Frequency,Acceptance Rate,Link,Topics\n"
     'MEDIUM,LRU Cache,88.0,0.4,https://leetcode.com/problems/lru-cache,"Design, Hash Table"\n'
@@ -239,6 +241,13 @@ def _chat_reply(world: MockWorld, authorization: str | None, payload: dict[str, 
     elif "cover letter writer" in system:
         world.llm_calls.append(LLMCall("cover_letter", authorization, payload))
         message = {"role": "assistant", "content": json.dumps({"letter": COVER_LETTER_TEXT})}
+    elif "application assistant" in system:
+        world.llm_calls.append(LLMCall("apply_kit", authorization, payload))
+        answers = [
+            {"key": "question_5001", "value": APPLY_KIT_ESSAY, "confidence": "high", "note": ""},
+            {"key": "question_5002", "value": "1", "confidence": "low", "note": "Check this one"},
+        ]
+        message = {"role": "assistant", "content": json.dumps({"answers": answers})}
     elif prep := _prep_reply(system, world.url):
         kind, result = prep
         world.llm_calls.append(LLMCall(kind, authorization, payload))
@@ -268,6 +277,111 @@ def _greenhouse_body(slug: str) -> dict[str, Any]:
             }
             for index, job in enumerate(JOBS[slug], start=4000)
         ]
+    }
+
+
+def _greenhouse_job_body(slug: str, job_id: int) -> dict[str, Any]:
+    def text_field(name: str, label: str, required: bool, kind: str = "input_text") -> dict[str, Any]:
+        return {"label": label, "required": required, "fields": [{"name": name, "type": kind, "values": []}]}
+
+    yes_no = [{"value": 1, "label": "Yes"}, {"value": 0, "label": "No"}]
+    gender = [
+        {"id": int(value), "label": label, "free_form": False} for value, label in APPLY_KIT_GENDER_OPTIONS
+    ]
+    return {
+        "id": job_id,
+        "title": JOBS[slug][job_id - 4000].title,
+        "absolute_url": f"https://boards.greenhouse.io/{slug}/jobs/{job_id}",
+        "questions": [
+            text_field("first_name", "First Name", True),
+            text_field("last_name", "Last Name", True),
+            text_field("email", "Email", True),
+            text_field("phone", "Phone", False),
+            text_field("resume", "Resume/CV", True, "input_file"),
+            text_field("question_5001", "Why do you want to work here?", True, "textarea"),
+            {
+                "label": "Are you legally authorized to work in the United States?",
+                "required": True,
+                "fields": [{"name": "question_5002", "type": "multi_value_single_select", "values": yes_no}],
+            },
+            {
+                "label": "I acknowledge the arbitration agreement",
+                "required": True,
+                "fields": [
+                    {
+                        "name": "question_5003",
+                        "type": "multi_value_multi_select",
+                        "values": [{"value": 1, "label": "I acknowledge"}],
+                    }
+                ],
+            },
+        ],
+        "location_questions": [],
+        "demographic_questions": {
+            "header": "Voluntary self-identification",
+            "description": "",
+            "questions": [
+                {
+                    "id": 7001,
+                    "label": "Gender",
+                    "required": False,
+                    "type": "multi_value_single_select",
+                    "answer_options": gender,
+                }
+            ],
+        },
+    }
+
+
+def _ashby_graphql_body(job_id: str) -> dict[str, Any]:
+    def entry(kind: str, path: str, title: str, required: bool = False, **extra: Any) -> dict[str, Any]:
+        return {"isRequired": required, "field": {"type": kind, "path": path, "title": title, **extra}}
+
+    veteran = [
+        {"label": "I am not a protected veteran", "value": "v1"},
+        {"label": "I decline to self-identify", "value": "v3"},
+    ]
+    ack = [{"label": "I acknowledge", "value": "ack"}]
+    return {
+        "data": {
+            "jobPosting": {
+                "id": job_id,
+                "title": "Mock",
+                "applicationForm": {
+                    "sections": [
+                        {
+                            "title": None,
+                            "fieldEntries": [
+                                entry("String", "_systemfield_name", "Name", True),
+                                entry("Email", "_systemfield_email", "Email", True),
+                                entry("File", "_systemfield_resume", "Resume", True),
+                                entry("LongText", "ashby-why", "Why this role?", True),
+                                entry(
+                                    "MultiValueSelect",
+                                    "ashby-ack",
+                                    "I acknowledge the arbitration agreement",
+                                    True,
+                                    selectableValues=ack,
+                                ),
+                            ],
+                        }
+                    ]
+                },
+                "surveyForms": [
+                    {
+                        "sections": [
+                            {
+                                "fieldEntries": [
+                                    entry(
+                                        "ValueSelect", "ashby-vet", "Veteran Status", selectableValues=veteran
+                                    )
+                                ]
+                            }
+                        ]
+                    }
+                ],
+            }
+        }
     }
 
 
@@ -339,6 +453,28 @@ def build_app(world: MockWorld) -> Starlette:
 
         return handler
 
+    async def greenhouse_job(request: Request) -> JSONResponse:
+        world.ats_paths.append(request.url.path)
+        slug, raw_id = request.path_params["slug"], request.path_params["job_id"]
+        index = int(raw_id) - 4000 if raw_id.isdigit() else -1
+        if slug != GREENHOUSE_SLUG or not 0 <= index < len(JOBS[slug]):
+            return JSONResponse({"error": "not found"}, 404)
+        body = _greenhouse_job_body(slug, int(raw_id))
+        if request.query_params.get("questions") != "true":
+            body = {k: v for k, v in body.items() if k in ("id", "title", "absolute_url")}
+        return JSONResponse(body)
+
+    async def ashby_graphql(request: Request) -> JSONResponse:
+        world.ats_paths.append(request.url.path)
+        variables = (await request.json()).get("variables", {})
+        known = {job.slug for job in JOBS[ASHBY_SLUG]}
+        if (
+            variables.get("organizationHostedJobsPageName") != ASHBY_SLUG
+            or variables.get("jobPostingId") not in known
+        ):
+            return JSONResponse({"data": {"jobPosting": None}})
+        return JSONResponse(_ashby_graphql_body(variables["jobPostingId"]))
+
     async def list_models(request: Request) -> JSONResponse:
         if request.headers.get("authorization") != f"Bearer {API_KEY}":
             return JSONResponse({"error": {"message": "invalid api key"}}, 401)
@@ -381,8 +517,10 @@ def build_app(world: MockWorld) -> Starlette:
             Route("/cv/", resume_page),
             Route("/cv/{name}", resume_pdf),
             Route("/v1/boards/{slug}/jobs", board_route({GREENHOUSE_SLUG}, _greenhouse_body)),
+            Route("/v1/boards/{slug}/jobs/{job_id}", greenhouse_job),
             Route("/posting-api/job-board/{slug}", board_route({ASHBY_SLUG}, _ashby_body)),
             Route("/v0/postings/{slug}", board_route({LEVER_SLUG}, _lever_body)),
+            Route("/api/non-user-graphql", ashby_graphql, methods=["POST"]),
             Route("/v1/models", list_models),
             Route("/v1/chat/completions", chat_completions, methods=["POST"]),
         ]
