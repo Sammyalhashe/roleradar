@@ -14,7 +14,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 OWNER_ID = 1
 AGGREGATOR_ATS_TYPES = {"hn", "builtin"}
@@ -351,6 +351,7 @@ class Provider(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     last_test_ok: Mapped[bool | None] = mapped_column(Boolean)
     last_test_message: Mapped[str | None] = mapped_column(Text)
+    owner: Mapped[User | None] = relationship(lazy="joined", viewonly=True)
 
 
 class AppSetting(Base):

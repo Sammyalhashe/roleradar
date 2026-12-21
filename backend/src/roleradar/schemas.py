@@ -429,6 +429,20 @@ class ProviderTypeInfo(BaseModel):
     supports_web_search: bool
     available: bool
     unavailable_reason: str | None = None
+    admin_only: bool = False
+
+
+class ProviderLoginOut(BaseModel):
+    status: Literal["idle", "pending", "done", "failed"]
+    signed_in: bool = False
+    url: str | None = None
+    user_code: str | None = None
+    needs_code: bool = False
+    error: str | None = None
+
+
+class ProviderLoginCode(BaseModel):
+    code: str = Field(min_length=1, max_length=2048)
 
 
 class ProviderBase(BaseModel):

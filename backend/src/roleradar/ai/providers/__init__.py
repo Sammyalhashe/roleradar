@@ -31,8 +31,8 @@ _DISPLAY = {
     ProviderType.anthropic: ("Anthropic", AnthropicProvider.default_base_url, True, True),
     ProviderType.openai: ("OpenAI", OpenAIProvider.default_base_url, True, True),
     ProviderType.venice: ("Venice", VeniceProvider.default_base_url, True, True),
-    ProviderType.claude_cli: ("Claude Code CLI (server-side)", None, False, True),
-    ProviderType.codex_cli: ("Codex CLI (server-side)", None, False, True),
+    ProviderType.claude_cli: ("Claude subscription (Claude Code)", None, False, True),
+    ProviderType.codex_cli: ("ChatGPT subscription (Codex)", None, False, True),
 }
 _CLI_SHORT_NAMES = {ProviderType.claude_cli: "claude", ProviderType.codex_cli: "codex"}
 # Prefilled in the provider form; each must support JSON schema output and tool calling.
@@ -42,6 +42,11 @@ _DEFAULT_MODELS = {
     ProviderType.openai: "gpt-6.2-sol",
     ProviderType.venice: "claude-sonnet-5-5",
 }
+
+
+def is_admin_only(type_: str, settings: Settings) -> bool:
+    """`local` targets the server's network; the CLIs are open to everyone only inside the sandbox."""
+    return type_ == ProviderType.local or (type_ in _CLI_SHORT_NAMES and settings.cli_sandbox != "bwrap")
 
 
 def build_provider(config: ProviderConfig) -> LLMProvider:
@@ -68,6 +73,7 @@ def provider_type_infos(settings: Settings) -> list[ProviderTypeInfo]:
                 supports_web_search=web,
                 available=reason is None,
                 unavailable_reason=reason,
+                admin_only=is_admin_only(type_, settings),
             )
         )
     return infos
@@ -80,5 +86,6 @@ __all__ = [
     "ProviderError",
     "Tool",
     "build_provider",
+    "is_admin_only",
     "provider_type_infos",
 ]

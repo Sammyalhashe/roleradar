@@ -78,6 +78,13 @@ in
       description = "AI CLI providers to enable (ROLERADAR_CLI_PROVIDERS).";
     };
 
+    cliSandbox = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.cliProviders != [ ];
+      defaultText = lib.literalExpression "config.services.roleradar.cliProviders != [ ]";
+      description = "Run the provider CLIs inside bubblewrap (ROLERADAR_CLI_SANDBOX=bwrap); lets non-admin users sign in with their own subscription.";
+    };
+
     extraPath = lib.mkOption {
       type = lib.types.listOf lib.types.package;
       default = [ ];
@@ -118,13 +125,14 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
-      path = cfg.extraPath;
+      path = cfg.extraPath ++ lib.optional cfg.cliSandbox pkgs.bubblewrap;
       environment = {
         HOST = cfg.host;
         PORT = toString cfg.port;
         HOME = cfg.dataDir;
         ROLERADAR_DATA_DIR = cfg.dataDir;
         ROLERADAR_CLI_PROVIDERS = lib.concatStringsSep "," cfg.cliProviders;
+        ROLERADAR_CLI_SANDBOX = if cfg.cliSandbox then "bwrap" else "none";
         ROLERADAR_SYNC_INTERVAL_MINUTES = toString cfg.syncIntervalMinutes;
         ROLERADAR_ALLOWED_HOSTS = lib.concatStringsSep "," cfg.allowedHosts;
       } // lib.optionalAttrs (cfg.fcmCredentialsFile != null) {
@@ -132,7 +140,12 @@ in
       };
       serviceConfig = commonService // lib.optionalAttrs (cfg.fcmCredentialsFile != null) {
         LoadCredential = "fcm:${cfg.fcmCredentialsFile}";
+      } // lib.optionalAttrs cfg.cliSandbox {
+        # bwrap needs a fresh /proc mount, which ProtectKernelTunables' locked /proc submounts forbid.
+        # Never bind the host /proc into the sandbox instead: it exposes this service's environ and files.
+        ProtectKernelTunables = false;
       } // {
+        TasksMax = 512;
         ExecStart = "${cfg.package}/bin/roleradar";
         StateDirectory = stateDirectoryName;
         StateDirectoryMode = "0700";

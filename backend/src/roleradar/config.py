@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -12,6 +13,8 @@ class Settings(BaseSettings):
     cli_providers: str = ""
     claude_bin: str | None = None
     codex_bin: str | None = None
+    cli_sandbox: Literal["bwrap", "none"] = "none"
+    cli_max_concurrent: int = 3
     allowed_hosts: str = "*"
     # When set, /mcp requires "Authorization: Bearer <token>".
     mcp_token: str | None = None

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from roleradar import auth, secrets_store
 from roleradar.ai.providers import LLMProvider, ProviderConfig, build_provider
+from roleradar.ai.providers.cli import account_dir_for
 from roleradar.config import get_settings
 from roleradar.db import get_session
 from roleradar.migrate import APP_SETTINGS_KEY
@@ -133,6 +134,14 @@ async def save_applicant_profile(session: AsyncSession, user_id: int, value: App
     await session.commit()
 
 
+def _owner_is_admin(row: Provider) -> bool:
+    """Fail closed: an owner that was not loaded with the row counts as a non-admin."""
+    if row.user_id is None:
+        return True
+    owner = row.__dict__.get("owner")
+    return owner is not None and owner.is_admin
+
+
 def provider_config(row: Provider) -> ProviderConfig:
     return ProviderConfig(
         type=row.type,
@@ -142,6 +151,8 @@ def provider_config(row: Provider) -> ProviderConfig:
         web_search=row.web_search,
         timeout_s=row.timeout_s,
         concurrency=row.concurrency,
+        account_dir=str(account_dir_for(row.id)),
+        owner_is_admin=_owner_is_admin(row),
         extra=dict(row.extra or {}),
     )
 

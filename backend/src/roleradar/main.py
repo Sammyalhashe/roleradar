@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from roleradar import auth, db, mcp_server, secrets_store
+from roleradar.ai.providers import cli_login
 from roleradar.api import (
     applykit,
     companies,
@@ -59,8 +60,11 @@ async def lifespan(app: FastAPI):
     await cover_letter_runner.recover_interrupted()
     await apply_kit_runner.recover_interrupted()
     await orchestrator.on_startup()
-    async with app.state.mcp_session_manager.run():
-        yield
+    try:
+        async with app.state.mcp_session_manager.run():
+            yield
+    finally:
+        await cli_login.cancel_all()
 
 
 def create_app(frontend_dist: Path | None = None) -> FastAPI:

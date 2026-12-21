@@ -19,6 +19,7 @@ import type {
   Me,
   PrepOut,
   ProviderCreate,
+  ProviderLoginOut,
   ProviderOut,
   ProviderTypeInfo,
   ProviderUpdate,
@@ -241,6 +242,11 @@ export const api = {
     request<ConnectionTestResult>('POST', `/api/providers/${id}/test`),
   testUnsavedProvider: (provider: ProviderCreate) =>
     request<ConnectionTestResult>('POST', '/api/providers/test', { json: provider }),
+  providerLogin: (id: number) => request<ProviderLoginOut>('GET', `/api/providers/${id}/login`),
+  startProviderLogin: (id: number) => request<ProviderLoginOut>('POST', `/api/providers/${id}/login`),
+  submitProviderLoginCode: (id: number, code: string) =>
+    request<ProviderLoginOut>('POST', `/api/providers/${id}/login/code`, { json: { code } }),
+  cancelProviderLogin: (id: number) => request<void>('DELETE', `/api/providers/${id}/login`),
 
   pushKey: () => request<PushKeyOut>('GET', '/api/push/key'),
   subscribePush: (subscription: PushSubscriptionIn) =>

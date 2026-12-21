@@ -685,6 +685,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/providers/{provider_id}/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Login Status */
+        get: operations["login_status_api_providers__provider_id__login_get"];
+        put?: never;
+        /** Start Login */
+        post: operations["start_login_api_providers__provider_id__login_post"];
+        /** Cancel Login */
+        delete: operations["cancel_login_api_providers__provider_id__login_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{provider_id}/login/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Login Code */
+        post: operations["submit_login_code_api_providers__provider_id__login_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/providers/test": {
         parameters: {
             query?: never;
@@ -1694,6 +1730,35 @@ export interface components {
              */
             activate: boolean;
         };
+        /** ProviderLoginCode */
+        ProviderLoginCode: {
+            /** Code */
+            code: string;
+        };
+        /** ProviderLoginOut */
+        ProviderLoginOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "idle" | "pending" | "done" | "failed";
+            /**
+             * Signed In
+             * @default false
+             */
+            signed_in: boolean;
+            /** Url */
+            url?: string | null;
+            /** User Code */
+            user_code?: string | null;
+            /**
+             * Needs Code
+             * @default false
+             */
+            needs_code: boolean;
+            /** Error */
+            error?: string | null;
+        };
         /** ProviderOut */
         ProviderOut: {
             type: components["schemas"]["ProviderType"];
@@ -1764,6 +1829,11 @@ export interface components {
             available: boolean;
             /** Unavailable Reason */
             unavailable_reason?: string | null;
+            /**
+             * Admin Only
+             * @default false
+             */
+            admin_only: boolean;
         };
         /** ProviderUpdate */
         ProviderUpdate: {
@@ -3911,6 +3981,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionTestResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    login_status_api_providers__provider_id__login_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderLoginOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_login_api_providers__provider_id__login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderLoginOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_login_api_providers__provider_id__login_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_login_code_api_providers__provider_id__login_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderLoginCode"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderLoginOut"];
                 };
             };
             /** @description Validation Error */

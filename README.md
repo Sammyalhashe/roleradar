@@ -14,7 +14,8 @@ on your "Crypto Infra" resume, and the two scores never mix.
   buzzword decoding and watch-outs, cached per resume, job, provider and model. Changing a resume's
   file, label, tags or standing context, or the comp baseline, marks its rankings stale.
 - **Bring your own AI.** Local models (Ollama, vLLM, llama.cpp, LM Studio), OpenRouter, Anthropic,
-  OpenAI, Venice, or the Claude Code and Codex CLIs installed on the server.
+  OpenAI, Venice, or your own Claude or ChatGPT subscription through the Claude Code and Codex CLIs
+  installed on the server.
 - **Interview prep per job.** Company-tagged LeetCode problems, a concept checklist for the role,
   and interview questions people reported, each with its source link, plus what to focus on given
   this resume's gaps.
@@ -136,6 +137,7 @@ directory. Every variable is optional.
 | `ROLERADAR_DATA_DIR`              | `./data`                         | Directory for `roleradar.db` (SQLite, WAL mode) and `resumes/`. Created on start. |
 | `ROLERADAR_SECRET_KEY`            | unset                            | Fernet key used to encrypt provider API keys in the database. Unset means keys are stored in plaintext and a warning is logged. |
 | `ROLERADAR_CLI_PROVIDERS`         | empty                            | Comma-separated list of CLI providers to allow: `claude`, `codex`. |
+| `ROLERADAR_CLI_SANDBOX`           | `none`                           | `bwrap` runs every CLI call inside bubblewrap and opens the CLI types to non-admin users. `none` keeps them admin-only. |
 | `ROLERADAR_CLAUDE_BIN`            | unset                            | Binary name or path for the `claude` CLI. Unset means look up `claude` on `PATH`. |
 | `ROLERADAR_CODEX_BIN`             | unset                            | Binary name or path for the `codex` CLI. Unset means look up `codex` on `PATH`. |
 | `ROLERADAR_ALLOWED_HOSTS`         | `*`                              | Comma-separated `Host` header values the API accepts. Any other host gets `400`. See [Restrict allowed hosts](#restrict-allowed-hosts). |
@@ -229,7 +231,7 @@ checklist and the focus plan never search, even when the box is ticked. See [Cos
 | `local`, `venice`     | `GET {base_url}/models`. Passes if the model ID is in the list. |
 | `openrouter`          | `GET /models`, then `GET /key` to check the API key. |
 | `anthropic`, `openai` | `GET /models/{model}`. A 404 means the model is not available to this key. |
-| `claude_cli`, `codex_cli` | Runs `<binary> --version`. It does **not** check that the CLI is logged in. |
+| `claude_cli`, `codex_cli` | Runs `claude auth status` or `codex login status`. A provider that is not signed in fails with `Not signed in`. |
 
 The result shows `Connected (OK)` or `Failed` with the error message and latency.
 
@@ -311,27 +313,65 @@ The UI exposes only `web_mode` and `api_mode`. Set the rest through `POST /api/p
 
 ### `claude_cli` and `codex_cli`
 
-These types run the Claude Code or Codex CLI on the server host, using that host's own login. They
-are off by default because they let anyone who can reach the app spend that account's quota.
+These types let each user sign in with their own Claude or ChatGPT subscription instead of an API
+key. RoleRadar drives the official Claude Code and Codex CLIs, and each provider keeps its own
+sign-in, so every run uses that user's plan. Neither vendor offers subscription sign-in to other
+apps, so the CLIs must be installed on the server.
 
-1. Install the CLI on the server and log in as the user that runs RoleRadar.
-2. Enable the type in the server environment:
+Enable them on the server:
+
+1. Install the CLIs and put them on the `PATH` of the RoleRadar service.
+2. Enable the types in the server environment:
 
    ```sh
    ROLERADAR_CLI_PROVIDERS=claude,codex
+   ROLERADAR_CLI_SANDBOX=bwrap     # requires bubblewrap; lets non-admin users use them
    ```
 
-3. Restart RoleRadar. The type is now selectable in **AI Settings**. Until then the API rejects it
-   with `400` and the UI shows why.
-4. Set the model to a model name, or `default` to use the CLI's own default.
+3. Restart RoleRadar. The types are now selectable in **AI Settings** as **Claude subscription
+   (Claude Code)** and **ChatGPT subscription (Codex)**. Until then the API rejects them with `400`
+   and the UI shows why.
+
+Each user then signs in from the browser:
+
+1. In **AI Settings**, add the provider, set the model (or `default` for the CLI's own default) and
+   click **Save**.
+2. Click **Sign in**.
+   - **ChatGPT:** open the link, enter the one-time code and approve. The dialog switches to
+     `Signed in` by itself.
+   - **Claude:** open the link, sign in, copy the code claude.ai shows, paste it into the field and
+     click **Submit**.
+3. Click **Test Connection**. It runs `claude auth status` or `codex login status`.
+
+A pending sign-in is cancelled after 15 minutes. **Sign out** deletes the provider's sign-in folder,
+and so does deleting the provider. The pending sign-ins are held in memory, so RoleRadar must run as
+a single process (one `uvicorn` worker, which is how every shipped unit and image starts it).
+
+**Where the sign-in lives.** Each provider has its own folder, `<data dir>/cli-accounts/<provider id>/`,
+with mode `0700`. The CLI runs with `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` pointing at it and
+without any `ROLERADAR_*` variable, so it never sees the secret key. Both CLIs refresh their own
+tokens.
+
+**Sandbox.** With `ROLERADAR_CLI_SANDBOX=bwrap`, every CLI call, sign-in included, runs inside
+[bubblewrap](https://github.com/containers/bubblewrap):
+
+- All namespaces unshared except the network; the process dies with its parent; the environment
+  is cleared and only `HOME`, `PATH`, the CLI config variables and the CA bundle are set.
+- Read-only: `/nix/store`, the CA certificates, `/etc/resolv.conf`, `/etc/hosts` and
+  `/etc/nsswitch.conf`. Writable: only that provider's own folder, plus a private `/tmp`.
+- The CLI cannot see the database, resumes or other users' sign-in folders.
+- Codex runs with `--sandbox read-only` and Claude with no file or shell tools, so a prompt-injected
+  command can neither write files nor reach the network.
+
+The sandbox needs unprivileged user namespaces and a `/nix/store`, so it targets NixOS. Without it
+(`ROLERADAR_CLI_SANDBOX=none`, the default) the CLI types stay admin-only, because the CLI then runs
+as the service user. `local` is admin-only in every mode.
 
 Requirements:
 
-- The binary must be on the `PATH` of the RoleRadar service, not just your shell. To use a binary
-  elsewhere, set `ROLERADAR_CLAUDE_BIN` or `ROLERADAR_CODEX_BIN` in the server environment. There is
-  no per-provider setting, so a UI user cannot point the server at an arbitrary executable.
-- The CLI must already be logged in for the service user. **Test Connection** runs `--version`
-  only, so it passes even when the CLI is logged out.
+- To use a binary elsewhere, set `ROLERADAR_CLAUDE_BIN` or `ROLERADAR_CODEX_BIN` in the server
+  environment. There is no per-provider setting, so a UI user cannot point the server at an
+  arbitrary executable.
 - Backend tools (`probe_ats_board`, `fetch_page`, `query_hn_jobs`, `searxng_search`) are not
   available to the CLIs. Discovery relies on the CLI's own web search, so turn on **Web search**.
 
@@ -348,13 +388,13 @@ codex exec --json --skip-git-repo-check --ephemeral --sandbox read-only \
 ```
 
 **NixOS:** set `services.roleradar.cliProviders` and put the packages on the service path with
-`services.roleradar.extraPath`. The module sets `HOME` to `dataDir`, so the CLI looks for its login
-state there.
+`services.roleradar.extraPath`. The module turns the sandbox on whenever `cliProviders` is not empty
+(`services.roleradar.cliSandbox`) and adds `bubblewrap` to the path.
 
-**Docker:** the image contains neither CLI. You must mount the binary and its configuration
-directory into the `api` container and set `ROLERADAR_CLI_PROVIDERS` in `.env`. Both `claude` and
+**Docker:** the image contains neither CLI nor `bwrap`, so the types stay admin-only. Mount the
+binary into the `api` container and set `ROLERADAR_CLI_PROVIDERS` in `.env`. Both `claude` and
 `codex` are third-party binaries; check that yours runs on Debian (the image is `python:3.12-slim`).
-The container user's home directory is `/data`. This sketch is untested:
+Sign in from **AI Settings** as an admin. This sketch is untested:
 
 ```yaml
 # deploy/docker-compose.override.yml
@@ -362,7 +402,6 @@ services:
   api:
     volumes:
       - /usr/local/bin/claude:/usr/local/bin/claude:ro
-      - ${HOME}/.claude:/data/.claude
 ```
 
 ### Give local models web search with SearXNG
@@ -708,6 +747,7 @@ Module options under `services.roleradar`:
 | `openFirewall`        | bool                                  | `false`                          | Open `port` in the firewall. |
 | `environmentFile`     | null or path                          | `null`                           | Environment file, typically providing `ROLERADAR_SECRET_KEY`. |
 | `cliProviders`        | list of `"claude"` or `"codex"`       | `[ ]`                            | Sets `ROLERADAR_CLI_PROVIDERS`. |
+| `cliSandbox`          | bool                                  | `cliProviders != [ ]`            | Sets `ROLERADAR_CLI_SANDBOX=bwrap` and adds `bubblewrap` to the service `PATH`. Do not set `RestrictNamespaces` or `PrivateUsers` on the unit. |
 | `extraPath`           | list of packages                      | `[ ]`                            | Packages added to the API service `PATH`, for the provider CLIs. |
 | `syncIntervalMinutes` | unsigned int                          | `0`                              | Sets `ROLERADAR_SYNC_INTERVAL_MINUTES`. `0` defers to AI Settings. |
 | `allowedHosts`        | list of strings                       | `[ "*" ]`                        | Sets `ROLERADAR_ALLOWED_HOSTS`. See [Restrict allowed hosts](#restrict-allowed-hosts). |
@@ -745,8 +785,8 @@ To enable the CLI providers:
 
 ```nix
 services.roleradar = {
-  cliProviders = [ "claude" ];
-  extraPath = [ pkgs.claude-code ];
+  cliProviders = [ "claude" "codex" ];
+  extraPath = [ pkgs.claude-code pkgs.codex ];
 };
 ```
 

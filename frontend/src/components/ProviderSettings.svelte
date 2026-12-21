@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query'
   import { api } from '../api/client'
-  import type { ConnectionTestResult, ProviderCreate, ProviderOut, ProviderType } from '../api/types'
+  import type { ConnectionTestResult, ProviderCreate, ProviderLoginOut, ProviderOut, ProviderType } from '../api/types'
   import { queryKeys, useMe } from '../lib/queries'
   import { ui } from '../lib/ui.svelte'
   import AppSettingsForm from './AppSettingsForm.svelte'
@@ -27,14 +27,13 @@
   }
 
   const CLI_TYPES: readonly ProviderType[] = ['claude_cli', 'codex_cli']
-  const ADMIN_ONLY_TYPES: readonly ProviderType[] = [...CLI_TYPES, 'local']
+  const LOGIN_POLL_MS = 1500
 
   const client = useQueryClient()
   const providers = createQuery(() => ({ queryKey: queryKeys.providers, queryFn: api.providers }))
   const types = createQuery(() => ({ queryKey: queryKeys.providerTypes, queryFn: api.providerTypes }))
   const me = useMe()
-  // CLI providers run under the server's own login, so only admins are offered them.
-  const offeredTypes = $derived((types.data ?? []).filter((info) => me.data?.is_admin || !ADMIN_ONLY_TYPES.includes(info.type)))
+  const offeredTypes = $derived((types.data ?? []).filter((info) => me.data?.is_admin || !info.admin_only))
 
   let form = $state<ProviderForm | null>(null)
   let initialized = false
@@ -182,6 +181,38 @@
     },
   }))
 
+  const loginId = $derived(isCli && form?.id != null ? form.id : null)
+  const login = createQuery(() => ({
+    queryKey: queryKeys.providerLogin(loginId ?? 0),
+    queryFn: () => api.providerLogin(loginId!),
+    enabled: loginId !== null,
+    refetchInterval: (query) => (query.state.data?.status === 'pending' ? LOGIN_POLL_MS : false),
+  }))
+  let pastedCode = $state('')
+
+  const setLogin = (id: number, state: ProviderLoginOut) => client.setQueryData(queryKeys.providerLogin(id), state)
+
+  const signIn = createMutation(() => ({
+    mutationFn: (id: number) => api.startProviderLogin(id),
+    onSuccess: (state, id) => {
+      pastedCode = ''
+      setLogin(id, state)
+    },
+  }))
+
+  const submitCode = createMutation(() => ({
+    mutationFn: ({ id, code }: { id: number; code: string }) => api.submitProviderLoginCode(id, code),
+    onSuccess: (state, { id }) => {
+      pastedCode = ''
+      setLogin(id, state)
+    },
+  }))
+
+  const signOut = createMutation(() => ({
+    mutationFn: (id: number) => api.cancelProviderLogin(id),
+    onSuccess: (_, id) => client.invalidateQueries({ queryKey: queryKeys.providerLogin(id) }),
+  }))
+
   const canSubmit = $derived(form !== null && form.name.trim() !== '' && form.model.trim() !== '')
 
   function setExtra(key: string, value: string) {
@@ -289,6 +320,79 @@
         <p class="text-xs text-zinc-500" data-testid="provider-task-models-hint">
           Changing the ranking model re-ranks your jobs with it. The review model re-checks top matches after ranking.
         </p>
+
+        {#if isCli}
+          <div class="space-y-2 rounded border border-zinc-300 p-3 dark:border-zinc-700" data-testid="provider-signin">
+            {#if form.type === 'claude_cli'}
+              <ol class="list-decimal space-y-1 pl-5 text-xs text-zinc-600 dark:text-zinc-400">
+                <li>You need a Claude Pro or Max plan.</li>
+                <li>Save this provider, then click <strong>Sign in</strong>.</li>
+                <li>Open the link and sign in to claude.ai with your account.</li>
+                <li>claude.ai then shows a code. Copy it, paste it here and click <strong>Submit</strong>.</li>
+                <li>Click <strong>Test connection</strong> to check. Usage counts against your plan's limits.</li>
+              </ol>
+            {:else}
+              <ol class="list-decimal space-y-1 pl-5 text-xs text-zinc-600 dark:text-zinc-400">
+                <li>You need a ChatGPT Plus, Pro, Business or Enterprise plan.</li>
+                <li>Save this provider, then click <strong>Sign in</strong>.</li>
+                <li>Open the link, sign in with your ChatGPT account and enter the code shown here.
+                  If it refuses the code, turn on device code sign-in for Codex in ChatGPT under Settings → Security, then try again.</li>
+                <li>This page switches to <em>Signed in</em> once you approve. Usage counts against your plan's limits.</li>
+              </ol>
+            {/if}
+            {#if form.id === null}
+              <p class="text-xs text-zinc-500">Save the provider, then sign in with your subscription.</p>
+            {:else if login.data}
+              {@const state = login.data}
+              {@const savedId = form.id}
+              {#if state.status === 'pending'}
+                <p class="text-xs">
+                  Open
+                  <a class="font-mono text-sky-600 underline dark:text-sky-400" href={state.url} target="_blank" rel="noopener noreferrer">{state.url}</a>
+                  and sign in.
+                </p>
+                {#if state.user_code}
+                  <p class="text-xs">Enter this code: <span class="font-mono text-base" data-testid="provider-signin-code">{state.user_code}</span></p>
+                  <p class="text-xs text-zinc-500">Waiting for approval…</p>
+                {/if}
+                {#if state.needs_code}
+                  <label class="label" for="prov-signin-paste">Paste the code from claude.ai</label>
+                  <div class="flex gap-2">
+                    <input id="prov-signin-paste" class="input font-mono" data-testid="provider-signin-paste" autocomplete="off" bind:value={pastedCode} />
+                    <button
+                      type="button"
+                      class="btn-primary"
+                      data-testid="provider-signin-submit"
+                      disabled={pastedCode.trim() === '' || submitCode.isPending}
+                      onclick={() => submitCode.mutate({ id: savedId, code: pastedCode.trim() })}>Submit</button
+                    >
+                  </div>
+                {/if}
+                <button type="button" class="btn" disabled={signOut.isPending} onclick={() => signOut.mutate(savedId)}>Cancel</button>
+              {:else}
+                <p class="text-xs" data-testid="provider-signin-status">{state.signed_in ? 'Signed in' : 'Not signed in'}</p>
+                {#if state.error}<p class="text-xs text-red-500" role="alert">{state.error}</p>{/if}
+                {#if state.signed_in}
+                  <button
+                    type="button"
+                    class="btn"
+                    data-testid="provider-signout-btn"
+                    disabled={signOut.isPending}
+                    onclick={() => confirm('Sign out and forget this subscription login?') && signOut.mutate(savedId)}>Sign out</button
+                  >
+                {:else}
+                  <button type="button" class="btn-primary" data-testid="provider-signin-btn" disabled={signIn.isPending} onclick={() => signIn.mutate(savedId)}>
+                    {signIn.isPending ? 'Starting…' : 'Sign in'}
+                  </button>
+                {/if}
+              {/if}
+              {#if signIn.error}<p class="text-xs text-red-500" role="alert">{signIn.error.message}</p>{/if}
+              {#if submitCode.error}<p class="text-xs text-red-500" role="alert">{submitCode.error.message}</p>{/if}
+            {:else}
+              <p class="text-xs text-zinc-500">Checking sign-in…</p>
+            {/if}
+          </div>
+        {/if}
 
         <div class="grid grid-cols-3 gap-3 max-md:grid-cols-1">
           <label class="flex items-center gap-2 self-end pb-1">

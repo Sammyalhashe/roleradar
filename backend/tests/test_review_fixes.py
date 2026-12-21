@@ -131,7 +131,11 @@ async def test_cancelling_cli_call_kills_child_process(tmp_path, monkeypatch):
     monkeypatch.setenv("ROLERADAR_CLAUDE_BIN", str(shim))
     get_settings.cache_clear()
     try:
-        provider = build_provider(ProviderConfig(type="claude_cli", model="sonnet", timeout_s=60))
+        provider = build_provider(
+            ProviderConfig(
+                type="claude_cli", model="sonnet", timeout_s=60, account_dir=str(tmp_path / "account")
+            )
+        )
         task = asyncio.create_task(provider.run_agent("s", "u", []))
         for _ in range(200):
             if pidfile.exists() and pidfile.read_text():

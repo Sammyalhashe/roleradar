@@ -15,6 +15,8 @@ class ProviderConfig:
     web_search: bool = False
     timeout_s: int = 120
     concurrency: int = 4
+    account_dir: str | None = None
+    owner_is_admin: bool = True
     extra: dict[str, Any] = field(default_factory=dict)
 
 

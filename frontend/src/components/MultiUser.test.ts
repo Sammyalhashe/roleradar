@@ -5,16 +5,24 @@ import App from '../App.svelte'
 import { ui } from '../lib/ui.svelte'
 
 const providerTypes = [
-  { type: 'local', display_name: 'Local', default_base_url: null, default_model: null, requires_api_key: false, supports_web_search: false, available: true },
-  { type: 'openrouter', display_name: 'OpenRouter', default_base_url: null, default_model: null, requires_api_key: true, supports_web_search: true, available: true },
-  { type: 'claude_cli', display_name: 'Claude Code CLI (server-side)', default_base_url: null, default_model: null, requires_api_key: false, supports_web_search: true, available: true },
-  { type: 'codex_cli', display_name: 'Codex CLI (server-side)', default_base_url: null, default_model: null, requires_api_key: false, supports_web_search: true, available: true },
+  { type: 'local', display_name: 'Local', default_base_url: null, default_model: null, requires_api_key: false, supports_web_search: false, available: true, admin_only: true },
+  { type: 'openrouter', display_name: 'OpenRouter', default_base_url: null, default_model: null, requires_api_key: true, supports_web_search: true, available: true, admin_only: false },
+  { type: 'claude_cli', display_name: 'Claude subscription (Claude Code)', default_base_url: null, default_model: null, requires_api_key: false, supports_web_search: true, available: true, admin_only: true },
+  { type: 'codex_cli', display_name: 'ChatGPT subscription (Codex)', default_base_url: null, default_model: null, requires_api_key: false, supports_web_search: true, available: true, admin_only: true },
 ]
 
 type Call = { method: string; url: string }
 let calls: Call[]
 
-function serve({ isAdmin, companies = [] as unknown[] }: { isAdmin: boolean; companies?: unknown[] }) {
+function serve({
+  isAdmin,
+  companies = [] as unknown[],
+  types = providerTypes as unknown[],
+}: {
+  isAdmin: boolean
+  companies?: unknown[]
+  types?: unknown[]
+}) {
   calls = []
   let followed = companies
   vi.stubGlobal(
@@ -31,7 +39,7 @@ function serve({ isAdmin, companies = [] as unknown[] }: { isAdmin: boolean; com
       const routes: Record<string, unknown> = {
         '/api/me': { email: isAdmin ? 'owner@example.com' : 'kid@example.com', name: '', is_admin: isAdmin },
         '/api/providers': [],
-        '/api/providers/types': providerTypes,
+        '/api/providers/types': types,
         '/api/settings': { comp_baseline: 250000, prefilter_exclude_title_patterns: [], prefilter_target_locations: [] },
         '/api/admin/settings': { searxng_url: null, sync_interval_minutes: 30, discovery_interval_hours: 24, ashby_form_api: true },
         '/api/status': { ai_configured: true, active_provider: null, resume_count: 1, job_count: 0, company_count: followed.length, current_sync: null },
@@ -73,6 +81,16 @@ describe('admin-only sections', () => {
     expect(types.map((option) => option.getAttribute('value'))).toEqual(['openrouter'])
     expect(screen.queryByTestId('system-settings')).not.toBeInTheDocument()
     expect(calls.some((call) => call.url === '/api/admin/settings')).toBe(false)
+  })
+
+  it('offers the subscription providers to everyone when the server sandboxes them', async () => {
+    const sandboxed = providerTypes.map((info) => ({ ...info, admin_only: (info as { type: string }).type === 'local' }))
+    serve({ isAdmin: false, types: sandboxed })
+    render(App)
+    ui.show('provider')
+
+    const types = within(await screen.findByTestId('provider-type')).getAllByRole('option')
+    expect(types.map((option) => option.getAttribute('value'))).toEqual(['openrouter', 'claude_cli', 'codex_cli'])
   })
 
   it('shows who is signed in', async () => {

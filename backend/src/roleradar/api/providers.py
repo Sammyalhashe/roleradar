@@ -1,3 +1,4 @@
+import asyncio
 import re
 import time
 
@@ -6,25 +7,34 @@ from sqlalchemy import select, update
 
 from roleradar import secrets_store
 from roleradar.ai import tools
-from roleradar.ai.providers import ProviderConfig, build_provider, provider_type_infos
+from roleradar.ai.providers import (
+    ProviderConfig,
+    ProviderError,
+    build_provider,
+    cli_login,
+    is_admin_only,
+    provider_type_infos,
+)
+from roleradar.ai.providers.cli import NOT_SIGNED_IN, account_dir_for, remove_account_dir
 from roleradar.api.deps import CurrentUser, Session, provider_config, provider_out
 from roleradar.config import get_settings
 from roleradar.models import Provider, ProviderType, User
 from roleradar.schemas import (
     ConnectionTestResult,
     ProviderCreate,
+    ProviderLoginCode,
+    ProviderLoginOut,
     ProviderOut,
     ProviderTypeInfo,
     ProviderUpdate,
 )
 
 router = APIRouter(prefix="/api/providers", tags=["providers"])
-# CLIs run under the server's own login and `local` targets the server's network: admins only.
-ADMIN_ONLY_TYPES = {ProviderType.claude_cli, ProviderType.codex_cli, ProviderType.local}
+CLI_SHORT_NAMES = {ProviderType.claude_cli: "claude", ProviderType.codex_cli: "codex"}
 
 
 def _check_type_available(type_: str, user: User) -> None:
-    if type_ in ADMIN_ONLY_TYPES and not user.is_admin:
+    if is_admin_only(type_, get_settings()) and not user.is_admin:
         raise HTTPException(403, f"Provider type {type_} is available to admins only")
     info = next((i for i in provider_type_infos(get_settings()) if i.type == type_), None)
     if info is None or not info.available:
@@ -61,7 +71,7 @@ async def _run_test(config: ProviderConfig, user: User) -> ConnectionTestResult:
     except Exception as e:  # noqa: BLE001 - surfaced to the user verbatim
         message = f"{type(e).__name__}: {e}"
         return ConnectionTestResult(ok=False, message=message if user.is_admin else _without_body(message))
-    if not result.ok and not user.is_admin:
+    if not result.ok and not user.is_admin and not (result.message or "").startswith(NOT_SIGNED_IN):
         result.message = _without_body(result.message or "")
     if result.latency_ms is None:
         result.latency_ms = int((time.perf_counter() - start) * 1000)
@@ -94,6 +104,7 @@ async def create_provider(session: Session, user: CurrentUser, body: ProviderCre
         row.is_active = True
     session.add(row)
     await session.commit()
+    await asyncio.to_thread(remove_account_dir, account_dir_for(row.id))
     return provider_out(row)
 
 
@@ -122,6 +133,8 @@ async def update_provider(
 async def delete_provider(session: Session, user: CurrentUser, provider_id: int) -> None:
     await session.delete(await _get_or_404(session, user, provider_id))
     await session.commit()
+    await cli_login.cancel(provider_id)
+    await asyncio.to_thread(remove_account_dir, account_dir_for(provider_id))
 
 
 async def _deactivate_all(session: Session, user: User) -> None:
@@ -140,13 +153,83 @@ async def activate_provider(session: Session, user: CurrentUser, provider_id: in
 @router.post("/{provider_id}/test", response_model=ConnectionTestResult)
 async def test_saved_provider(session: Session, user: CurrentUser, provider_id: int) -> ConnectionTestResult:
     row = await _get_or_404(session, user, provider_id)
-    if row.type in ADMIN_ONLY_TYPES and not user.is_admin:
+    if is_admin_only(row.type, get_settings()) and not user.is_admin:
         raise HTTPException(403, f"Provider type {row.type} is available to admins only")
     await _check_base_url(row.base_url, user)
     result = await _run_test(provider_config(row), user)
     row.last_test_ok, row.last_test_message = result.ok, result.message
     await session.commit()
     return result
+
+
+async def _cli_row(session: Session, user: User, provider_id: int) -> tuple[Provider, str]:
+    row = await _get_or_404(session, user, provider_id)
+    short_name = CLI_SHORT_NAMES.get(row.type)
+    if short_name is None:
+        raise HTTPException(400, f"Provider type {row.type} has no sign-in")
+    if is_admin_only(row.type, get_settings()) and not user.is_admin:
+        raise HTTPException(403, f"Provider type {row.type} is available to admins only")
+    return row, short_name
+
+
+async def _login_out(provider_id: int, short_name: str) -> ProviderLoginOut:
+    login = cli_login.get(provider_id)
+    account = str(account_dir_for(provider_id))
+    if login is not None and login.status == "pending":
+        return ProviderLoginOut(
+            status="pending", url=login.url, user_code=login.user_code, needs_code=login.needs_code
+        )
+    signed_in = await cli_login.is_signed_in(short_name, account)
+    if login is None:
+        return ProviderLoginOut(status="idle", signed_in=signed_in)
+    return ProviderLoginOut(status=login.status, signed_in=signed_in, error=login.error)
+
+
+@router.post("/{provider_id}/login", response_model=ProviderLoginOut)
+async def start_login(session: Session, user: CurrentUser, provider_id: int) -> ProviderLoginOut:
+    _, short_name = await _cli_row(session, user, provider_id)
+    try:
+        login = await cli_login.start(provider_id, short_name, str(account_dir_for(provider_id)), user.id)
+    except cli_login.LoginBusyError as e:
+        raise HTTPException(409, str(e)) from e
+    except ProviderError as e:
+        raise HTTPException(502, str(e)) from e
+    return ProviderLoginOut(
+        status="pending", url=login.url, user_code=login.user_code, needs_code=login.needs_code
+    )
+
+
+@router.get("/{provider_id}/login", response_model=ProviderLoginOut)
+async def login_status(session: Session, user: CurrentUser, provider_id: int) -> ProviderLoginOut:
+    _, short_name = await _cli_row(session, user, provider_id)
+    return await _login_out(provider_id, short_name)
+
+
+@router.post("/{provider_id}/login/code", response_model=ProviderLoginOut)
+async def submit_login_code(
+    session: Session, user: CurrentUser, provider_id: int, body: ProviderLoginCode
+) -> ProviderLoginOut:
+    _, short_name = await _cli_row(session, user, provider_id)
+    login = cli_login.get(provider_id)
+    if not login or login.status != "pending":
+        raise HTTPException(409, "No sign-in is waiting for a code; start it again")
+    code = body.code.strip()
+    if not login.needs_code or not code or any(c.isspace() for c in code):
+        raise HTTPException(
+            400, "This sign-in takes no pasted code" if not login.needs_code else "Invalid code"
+        )
+    await cli_login.submit_code(login, code)
+    return await _login_out(provider_id, short_name)
+
+
+@router.delete("/{provider_id}/login", status_code=204)
+async def cancel_login(session: Session, user: CurrentUser, provider_id: int) -> None:
+    await _cli_row(session, user, provider_id)
+    login = cli_login.get(provider_id)
+    if login is not None and login.status == "pending":
+        await cli_login.cancel(provider_id)
+    else:
+        await cli_login.sign_out(provider_id, str(account_dir_for(provider_id)))
 
 
 @router.post("/test", response_model=ConnectionTestResult)

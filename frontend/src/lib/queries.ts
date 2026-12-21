@@ -22,6 +22,7 @@ export const queryKeys = {
   companies: ['companies'] as const,
   providers: ['providers'] as const,
   providerTypes: ['provider-types'] as const,
+  providerLogin: (id: number) => ['provider-login', id] as const,
   sync: ['sync', 'latest'] as const,
 }
 
