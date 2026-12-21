@@ -10,9 +10,11 @@
     pushSupported,
     type PushEnvironment,
   } from '../lib/push'
+  import { isNativeApp, nativePushState, registerNativePush, unregisterNativePush } from '../lib/native'
 
-  const supported = pushSupported()
-  let permission = $state<PushEnvironment['permission']>(supported ? Notification.permission : 'default')
+  const native = isNativeApp()
+  const supported = native || pushSupported()
+  let permission = $state<PushEnvironment['permission']>(supported && !native ? Notification.permission : 'default')
   let subscribed = $state(false)
   let testResult = $state<string | null>(null)
 
@@ -27,6 +29,12 @@
   }
 
   async function refresh(): Promise<void> {
+    if (native) {
+      const state = await nativePushState()
+      permission = state.permission
+      subscribed = state.registered
+      return
+    }
     if (supported) permission = Notification.permission
     subscribed = (await currentSubscription()) !== null
   }
@@ -35,6 +43,10 @@
 
   const enable = createMutation(() => ({
     mutationFn: async () => {
+      if (native) {
+        await registerNativePush()
+        return
+      }
       if ((await Notification.requestPermission()) !== 'granted') return
       const { public_key } = await api.pushKey()
       const registration = await navigator.serviceWorker.ready
@@ -51,6 +63,10 @@
 
   const disable = createMutation(() => ({
     mutationFn: async () => {
+      if (native) {
+        await unregisterNativePush()
+        return
+      }
       const subscription = await currentSubscription()
       if (!subscription) return
       await api.unsubscribePush(subscription.endpoint)

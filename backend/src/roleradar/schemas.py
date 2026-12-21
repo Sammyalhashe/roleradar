@@ -535,6 +535,15 @@ class PushUnsubscribe(BaseModel):
     endpoint: str
 
 
+class NativePushTokenIn(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
+    platform: Literal["android"] = "android"
+
+
+class NativePushTokenDelete(BaseModel):
+    token: str
+
+
 class PushTestOut(BaseModel):
     sent: int
 

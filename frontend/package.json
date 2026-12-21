@@ -12,6 +12,9 @@
     "gen:types": "openapi-typescript openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {
+    "@capacitor/app": "9.0.2",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/push-notifications": "9.0.2",
     "@tanstack/svelte-query": "^6.4.7"
   },
   "devDependencies": {

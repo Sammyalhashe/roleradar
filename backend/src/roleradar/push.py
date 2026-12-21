@@ -11,13 +11,14 @@ from pywebpush import WebPushException, webpush
 from sqlalchemy import delete, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from roleradar import secrets_store
+from roleradar import push_fcm, secrets_store
 from roleradar.config import get_settings
 from roleradar.models import (
     AppSetting,
     Job,
     JobStatus,
     JobStatusValue,
+    NativePushToken,
     PushSubscription,
     Ranking,
     utcnow,
@@ -72,7 +73,11 @@ def _send_one(subscription: PushSubscription, payload: str, vapid: Vapid02) -> N
 
 
 async def send(session: AsyncSession, payload: dict[str, Any]) -> int:
-    """Push to every subscription; returns how many accepted it. Never raises for delivery failures."""
+    """Push to every device (Web Push and FCM); returns how many accepted. Never raises on failure."""
+    return await _send_web_push(session, payload) + await push_fcm.send(session, payload)
+
+
+async def _send_web_push(session: AsyncSession, payload: dict[str, Any]) -> int:
     subscriptions = list((await session.execute(select(PushSubscription))).scalars())
     if not subscriptions:
         return 0
@@ -98,7 +103,10 @@ async def send(session: AsyncSession, payload: dict[str, Any]) -> int:
 
 
 async def has_subscriptions(session: AsyncSession) -> bool:
-    return (await session.scalar(select(PushSubscription.id).limit(1))) is not None
+    for model in (PushSubscription, NativePushToken):
+        if (await session.scalar(select(model.id).limit(1))) is not None:
+            return True
+    return False
 
 
 async def notify_new_matches(session: AsyncSession, run_started_at: datetime, min_fit: int) -> int:

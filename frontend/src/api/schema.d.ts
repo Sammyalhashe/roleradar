@@ -753,6 +753,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/push/native-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register Native Token */
+        post: operations["register_native_token_api_push_native_tokens_post"];
+        /** Unregister Native Token */
+        delete: operations["unregister_native_token_api_push_native_tokens_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/push/test": {
         parameters: {
             query?: never;
@@ -1554,6 +1572,22 @@ export interface components {
             topics: string[];
             /** Sources */
             sources: string[];
+        };
+        /** NativePushTokenDelete */
+        NativePushTokenDelete: {
+            /** Token */
+            token: string;
+        };
+        /** NativePushTokenIn */
+        NativePushTokenIn: {
+            /** Token */
+            token: string;
+            /**
+             * Platform
+             * @default android
+             * @constant
+             */
+            platform: "android";
         };
         /** PrefilterOverride */
         PrefilterOverride: {
@@ -3934,6 +3968,68 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PushUnsubscribe"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_native_token_api_push_native_tokens_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NativePushTokenIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unregister_native_token_api_push_native_tokens_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NativePushTokenDelete"];
             };
         };
         responses: {

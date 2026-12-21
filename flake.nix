@@ -21,7 +21,7 @@
               src = ./frontend;
               filter = path: _type: !(builtins.elem (baseNameOf path) [ "node_modules" "dist" ]);
             };
-            npmDepsHash = "sha256-kr7wyjwSBiXqYmkumy+VGOustV5F0ulMXm3J55pXktE=";
+            npmDepsHash = "sha256-N3S3AEQvBf3sCkMueBr5cuuBKdT3+4SSBUVfc/Tc2zU=";
             installPhase = ''
               runHook preInstall
               cp -r dist $out
@@ -51,6 +51,7 @@
               playwright
               opentelemetry-api
               pywebpush
+              google-auth
               mcp
               python-docx
               reportlab
@@ -97,6 +98,33 @@
     in
     {
       packages = forAllSystems mkPackages;
+
+      devShells = lib.genAttrs systems (system:
+        let
+          androidPkgs = import nixpkgs {
+            inherit system;
+            config = {
+              allowUnfree = true;
+              android_sdk.accept_license = true;
+            };
+          };
+          buildToolsVersion = "36.0.0";
+          sdk = (androidPkgs.androidenv.composeAndroidPackages {
+            platformVersions = [ "37" ];
+            buildToolsVersions = [ buildToolsVersion ];
+          }).androidsdk;
+          sdkRoot = "${sdk}/libexec/android-sdk";
+        in
+        {
+          android = androidPkgs.mkShell {
+            packages = [ androidPkgs.jdk21 androidPkgs.nodejs_24 sdk ];
+            JAVA_HOME = androidPkgs.jdk21.home;
+            ANDROID_HOME = sdkRoot;
+            ANDROID_SDK_ROOT = sdkRoot;
+            # Maven's aapt2 is a dynamically linked binary that cannot run on NixOS.
+            GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdkRoot}/build-tools/${buildToolsVersion}/aapt2";
+          };
+        });
 
       nixosModules.default = import ./deploy/nixos-module.nix self;
     };

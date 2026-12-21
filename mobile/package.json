@@ -1,0 +1,17 @@
+{
+  "name": "roleradar-mobile",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Capacitor Android shell that loads the live RoleRadar site",
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/app": "9.0.2",
+    "@capacitor/cli": "9.2.0",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/push-notifications": "9.0.2",
+    "@capacitor/status-bar": "9.0.2"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

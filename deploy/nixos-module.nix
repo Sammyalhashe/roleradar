@@ -65,6 +65,13 @@ in
       description = "Environment file, typically providing ROLERADAR_SECRET_KEY from sops.";
     };
 
+    fcmCredentialsFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      example = "/run/secrets/roleradar_fcm";
+      description = "Firebase service-account JSON used to send native Android push notifications; null disables FCM.";
+    };
+
     cliProviders = lib.mkOption {
       type = lib.types.listOf (lib.types.enum [ "claude" "codex" ]);
       default = [ ];
@@ -120,8 +127,12 @@ in
         ROLERADAR_CLI_PROVIDERS = lib.concatStringsSep "," cfg.cliProviders;
         ROLERADAR_SYNC_INTERVAL_MINUTES = toString cfg.syncIntervalMinutes;
         ROLERADAR_ALLOWED_HOSTS = lib.concatStringsSep "," cfg.allowedHosts;
+      } // lib.optionalAttrs (cfg.fcmCredentialsFile != null) {
+        ROLERADAR_FCM_CREDENTIALS_FILE = "%d/fcm";
       };
-      serviceConfig = commonService // {
+      serviceConfig = commonService // lib.optionalAttrs (cfg.fcmCredentialsFile != null) {
+        LoadCredential = "fcm:${cfg.fcmCredentialsFile}";
+      } // {
         ExecStart = "${cfg.package}/bin/roleradar";
         StateDirectory = stateDirectoryName;
         StateDirectoryMode = "0700";

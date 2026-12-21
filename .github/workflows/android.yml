@@ -1,0 +1,50 @@
+name: Android
+
+on:
+  push:
+    tags: ["android-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: Build signed release APK
+        env:
+          ROLERADAR_URL: ${{ vars.ROLERADAR_URL }}
+          RR_KEYSTORE_B64: ${{ secrets.RR_KEYSTORE_B64 }}
+          RR_KEYSTORE_PASSWORD: ${{ secrets.RR_KEYSTORE_PASSWORD }}
+          RR_KEY_ALIAS: ${{ secrets.RR_KEY_ALIAS }}
+          RR_KEY_PASSWORD: ${{ secrets.RR_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          : "${RR_KEYSTORE_B64:?secret RR_KEYSTORE_B64 is not set}"
+          export RR_KEYSTORE_FILE="$RUNNER_TEMP/roleradar.keystore"
+          base64 -d <<<"$RR_KEYSTORE_B64" > "$RR_KEYSTORE_FILE"
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            base64 -d <<<"$GOOGLE_SERVICES_JSON_B64" > mobile/android/app/google-services.json
+          fi
+          export RR_VERSION_CODE="$GITHUB_RUN_NUMBER" RR_VERSION_NAME="${GITHUB_REF_NAME#android-v}"
+          nix develop .#android -c mobile/build.sh
+
+      - name: Attach APK to the release
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" mobile/android/app/build/outputs/apk/release/app-release.apk --clobber
+
+      - name: Upload APK artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/android-v') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: roleradar-android
+          path: mobile/android/app/build/outputs/apk/release/app-release.apk

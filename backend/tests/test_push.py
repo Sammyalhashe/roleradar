@@ -7,13 +7,14 @@ import http_ece
 import httpx
 import pytest
 import requests
+import respx
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from pywebpush import WebPushException
 from sqlalchemy import select
 
-from roleradar import db, push
+from roleradar import db, push, push_fcm
 from roleradar.ai.providers import ProviderConfig, build_provider
 from roleradar.api.deps import save_app_settings
 from roleradar.config import get_settings
@@ -21,6 +22,7 @@ from roleradar.models import (
     AppSetting,
     Job,
     JobStatus,
+    NativePushToken,
     Provider,
     PushSubscription,
     Ranking,
@@ -326,3 +328,148 @@ async def test_app_settings_default_to_notifying_at_fit_80_and_can_be_turned_off
     off = (await client.get("/api/settings")).json() | {"notify_min_fit": None}
     assert (await client.put("/api/settings", json=off)).json()["notify_min_fit"] is None
     assert (await client.put("/api/settings", json=off | {"notify_min_fit": 101})).status_code == 422
+
+
+FCM_SEND_URL = "https://fcm.googleapis.com/v1/projects/rr-test/messages:send"
+
+
+@pytest.fixture
+def fcm_configured(monkeypatch, tmp_path):
+    monkeypatch.setenv("ROLERADAR_FCM_CREDENTIALS_FILE", str(tmp_path / "fcm.json"))
+    get_settings.cache_clear()
+    monkeypatch.setattr(push_fcm, "_bearer_token", lambda _path: ("access-token", "rr-test"))
+
+
+async def _native_token(session, token: str = "tok-1") -> None:
+    session.add(NativePushToken(token=token, platform="android"))
+    await session.commit()
+
+
+async def test_native_token_upserts_by_token_and_delete_removes_it(client):
+    body = {"token": "tok-1", "platform": "android"}
+    assert (await client.post("/api/push/native-tokens", json=body)).status_code == 204
+    async with db.sessionmaker()() as s:
+        first_seen = (await s.scalar(select(NativePushToken))).last_seen_at
+
+    assert (await client.post("/api/push/native-tokens", json=body)).status_code == 204
+    async with db.sessionmaker()() as s:
+        [row] = list((await s.execute(select(NativePushToken))).scalars())
+    assert (row.token, row.platform) == ("tok-1", "android")
+    assert row.last_seen_at >= first_seen
+
+    resp = await client.request("DELETE", "/api/push/native-tokens", json={"token": "tok-1"})
+    assert resp.status_code == 204
+    async with db.sessionmaker()() as s:
+        assert (await s.execute(select(NativePushToken))).first() is None
+
+
+async def test_native_token_rejects_unknown_platforms(client):
+    resp = await client.post("/api/push/native-tokens", json={"token": "t", "platform": "ios"})
+    assert resp.status_code == 422
+
+
+async def test_has_subscriptions_counts_native_tokens(client):
+    async with db.sessionmaker()() as s:
+        assert await push.has_subscriptions(s) is False
+        await _native_token(s)
+        assert await push.has_subscriptions(s) is True
+
+
+@respx.mock
+async def test_send_posts_a_notification_message_to_fcm_for_each_native_token(client, fcm_configured):
+    route = respx.post(FCM_SEND_URL).respond(200, json={"name": "projects/rr-test/messages/1"})
+    async with db.sessionmaker()() as s:
+        await _native_token(s, "tok-1")
+        await _native_token(s, "tok-2")
+
+        delivered = await push.send(s, {"title": "T", "body": "B", "url": "/jobs/3"})
+
+    assert delivered == 2
+    bodies = [json.loads(c.request.content) for c in route.calls]
+    assert {b["message"]["token"] for b in bodies} == {"tok-1", "tok-2"}
+    for body in bodies:
+        assert body["message"]["notification"] == {"title": "T", "body": "B"}
+        assert body["message"]["data"] == {"url": "/jobs/3"}
+    assert route.calls[0].request.headers["authorization"] == "Bearer access-token"
+
+
+@respx.mock
+async def test_unregistered_and_missing_tokens_are_deleted_and_other_errors_kept(client, fcm_configured):
+    def reply(request):
+        token = json.loads(request.content)["message"]["token"]
+        if token == "unregistered":
+            error = {"details": [{"errorCode": "UNREGISTERED"}], "status": "NOT_FOUND"}
+            return httpx.Response(404, json={"error": error})
+        if token == "missing":
+            return httpx.Response(404, text="not found")
+        return httpx.Response(500, json={"error": {"status": "INTERNAL"}})
+
+    respx.post(FCM_SEND_URL).mock(side_effect=reply)
+    async with db.sessionmaker()() as s:
+        for token in ("unregistered", "missing", "flaky"):
+            await _native_token(s, token)
+
+        assert await push.send(s, {"title": "t"}) == 0
+
+        remaining = set((await s.execute(select(NativePushToken.token))).scalars())
+    assert remaining == {"flaky"}
+
+
+@respx.mock
+async def test_fcm_is_skipped_when_no_credentials_are_configured(client, monkeypatch):
+    monkeypatch.delenv("ROLERADAR_FCM_CREDENTIALS_FILE", raising=False)
+    get_settings.cache_clear()
+    route = respx.post(FCM_SEND_URL)
+    async with db.sessionmaker()() as s:
+        await _native_token(s)
+
+        assert await push.send(s, {"title": "t"}) == 0
+
+        assert (await s.scalar(select(NativePushToken.token))) == "tok-1"
+    assert not route.called
+
+
+async def test_send_fans_out_to_web_push_and_fcm(client, sent, fcm_configured):
+    async with db.sessionmaker()() as s:
+        await _subscribe(s)
+        await _native_token(s)
+        with respx.mock:
+            respx.post(FCM_SEND_URL).respond(200, json={})
+
+            assert await push.send(s, {"title": "t"}) == 2
+    assert len(sent) == 1
+
+
+def test_credentials_load_the_project_and_messaging_scope(tmp_path):
+    key = rsa_pem_key()
+    path = tmp_path / "sa.json"
+    path.write_text(
+        json.dumps(
+            {
+                "type": "service_account",
+                "project_id": "rr-test",
+                "private_key_id": "k1",
+                "private_key": key,
+                "client_email": "sa@rr-test.iam.gserviceaccount.com",
+                "client_id": "1",
+                "token_uri": "https://oauth2.googleapis.com/token",
+            }
+        )
+    )
+
+    credentials = push_fcm._load_credentials(str(path))
+
+    assert credentials.project_id == "rr-test"
+    assert credentials.scopes == ["https://www.googleapis.com/auth/firebase.messaging"]
+
+
+def rsa_pem_key() -> str:
+    return (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )

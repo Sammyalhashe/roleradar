@@ -22,6 +22,7 @@ import type {
   ProviderOut,
   ProviderTypeInfo,
   ProviderUpdate,
+  NativePushTokenIn,
   PushKeyOut,
   PushSubscriptionIn,
   PushTestOut,
@@ -237,6 +238,12 @@ export const api = {
     request<void>('POST', '/api/push/subscriptions', { json: subscription }),
   unsubscribePush: (endpoint: string) =>
     request<void>('DELETE', '/api/push/subscriptions', { json: { endpoint } }),
+  registerNativePushToken: (token: string) =>
+    request<void>('POST', '/api/push/native-tokens', {
+      json: { token, platform: 'android' } satisfies NativePushTokenIn,
+    }),
+  unregisterNativePushToken: (token: string) =>
+    request<void>('DELETE', '/api/push/native-tokens', { json: { token } }),
   testPush: () => request<PushTestOut>('POST', '/api/push/test'),
 
   startSync: (body: SyncRequest) => request<SyncRun>('POST', '/api/sync', { json: body }),
