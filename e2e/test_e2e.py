@@ -603,3 +603,55 @@ def test_feedback_becomes_a_learned_note_that_reaches_the_next_ranking(
     rescored = mock_world.calls_of("ranking")[ranking_calls_before:]
     assert len(rescored) == 1
     assert PREFERENCES_NOTE in json.dumps(rescored[0].payload)
+
+
+def test_review_model_corrects_top_matches_and_the_drawer_says_so(
+    page: Page, api_app_url: str, mock_world: MockWorld
+) -> None:
+    rank_model, review_model = f"{MODEL}-fast", f"{MODEL}-review"
+    api = httpx.Client(base_url=api_app_url, timeout=10)
+    api.post(
+        "/api/providers",
+        json={
+            "type": "local",
+            "name": "E2E Mock",
+            "base_url": f"{mock_world.url}/v1",
+            "model": MODEL,
+            "rank_model": rank_model,
+            "review_model": review_model,
+            "api_key": API_KEY,
+        },
+    ).raise_for_status()
+    api.post(
+        "/api/resumes",
+        files={"file": ("rev.md", TRADING_RESUME.encode(), "text/markdown")},
+        data={"label": "Review Resume"},
+    ).raise_for_status()
+    api.post("/api/sync", json={"scrape": True, "discover": False, "rank": True}).raise_for_status()
+    run = wait_for_sync(api_app_url)
+    assert run["status"] == "succeeded", run
+
+    mine = [c for c in mock_world.llm_calls if c.resume_label == "Review Resume"]
+    first_pass = [c for c in mine if c.kind == "ranking"]
+    reviews = [c for c in mine if c.kind == "review"]
+    assert reviews, run["log"]
+    assert {c.payload["model"] for c in first_pass} == {rank_model}
+    assert {c.payload["model"] for c in reviews} == {review_model}
+
+    page.goto(api_app_url)
+    select_tab(page, "Review Resume")
+    page.get_by_test_id("job-row").filter(has_text=TRADING_TOP_TITLE).click()
+    expect(page.get_by_test_id("job-review-note")).to_contain_text(f"Reviewed by {review_model}")
+
+    page.get_by_test_id("job-feedback-learned-link").click()
+    expect(page.get_by_test_id("edit-learned-preferences")).to_be_visible()
+    page.keyboard.press("Escape")
+
+    page.get_by_test_id("open-provider-settings").click()
+    expect(page.get_by_test_id("provider-rank-model")).to_have_value(rank_model)
+    expect(page.get_by_test_id("provider-review-model")).to_have_value(review_model)
+    page.get_by_test_id("provider-review-model").fill("")
+    with page.expect_response(lambda r: "/api/providers/" in r.url and r.request.method == "PATCH"):
+        page.get_by_test_id("provider-save-btn").click()
+    saved = api.get("/api/providers").json()[0]
+    assert (saved["rank_model"], saved["review_model"], saved["writing_model"]) == (rank_model, None, None)

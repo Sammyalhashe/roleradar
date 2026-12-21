@@ -149,6 +149,14 @@ describe('job feedback in the drawer', () => {
     expect(calls[0]).toMatchObject({ method: 'PUT', body: { rating: null } })
   })
 
+  it('links to what the resume has learned', async () => {
+    await openDrawer()
+    await userEvent.click(screen.getByTestId('job-feedback-learned-link'))
+
+    expect(ui.openModal).toBe('resume-edit')
+    expect(await screen.findByTestId('edit-learned-preferences')).toBeInTheDocument()
+  })
+
   it('does not touch the workflow status when rating', async () => {
     await openDrawer()
     await userEvent.click(screen.getByTestId('job-feedback-up'))

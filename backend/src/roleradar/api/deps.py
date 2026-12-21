@@ -1,5 +1,6 @@
 import re
-from typing import Annotated
+from dataclasses import replace
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Response
@@ -64,6 +65,27 @@ def provider_config(row: Provider) -> ProviderConfig:
     )
 
 
+Task = Literal["rank", "review", "writing"]
+
+
+def task_model(row: Provider, task: Task) -> str | None:
+    """Blank rank/writing models fall back to the main model; a blank review model means no review."""
+    chosen = (getattr(row, f"{task}_model") or "").strip()
+    if task == "review":
+        return chosen or None
+    return chosen or row.model
+
+
+def task_config(row: Provider, task: Task) -> ProviderConfig | None:
+    model = task_model(row, task)
+    return None if model is None else replace(provider_config(row), model=model)
+
+
+def task_provider(row: Provider, task: Task) -> LLMProvider | None:
+    config = task_config(row, task)
+    return None if config is None else build_provider(config)
+
+
 def provider_out(row: Provider) -> ProviderOut:
     try:
         masked = secrets_store.mask(secrets_store.decrypt(row.api_key_enc))
@@ -75,6 +97,9 @@ def provider_out(row: Provider) -> ProviderOut:
         name=row.name,
         base_url=row.base_url,
         model=row.model,
+        rank_model=row.rank_model,
+        review_model=row.review_model,
+        writing_model=row.writing_model,
         web_search=row.web_search,
         timeout_s=row.timeout_s,
         concurrency=row.concurrency,
@@ -90,8 +115,11 @@ async def active_provider_row(session: AsyncSession) -> Provider | None:
     return (await session.execute(select(Provider).where(Provider.is_active))).scalars().first()
 
 
-async def require_active_provider(session: AsyncSession) -> tuple[Provider, LLMProvider]:
+async def require_active_provider(
+    session: AsyncSession, task: Task | None = None
+) -> tuple[Provider, LLMProvider]:
     row = await active_provider_row(session)
     if row is None:
         raise HTTPException(409, "No active AI provider configured")
-    return row, build_provider(provider_config(row))
+    provider = task_provider(row, task) if task else build_provider(provider_config(row))
+    return row, provider

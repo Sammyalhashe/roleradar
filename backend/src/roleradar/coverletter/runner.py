@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 
 from roleradar import db
 from roleradar.ai.providers import build_provider
-from roleradar.api.deps import active_provider_row, load_app_settings, provider_config
+from roleradar.api.deps import active_provider_row, load_app_settings, task_config, task_model
 from roleradar.coverletter import resume_fingerprint
 from roleradar.coverletter.prompts import SCHEMA, SYSTEM, user_prompt
 from roleradar.models import CoverLetter, Job, Ranking, Resume, utcnow
@@ -59,7 +59,7 @@ async def start(
                 session.add(letter)
             letter.status, letter.error = "pending", None
             letter.instructions = (instructions or "").strip() or None
-            letter.provider, letter.model = row.type, row.model
+            letter.provider, letter.model = row.type, task_model(row, "writing")
             letter.updated_at = utcnow()
             await session.commit()
         task = asyncio.create_task(_generate(letter.id))
@@ -87,7 +87,7 @@ async def _generate(letter_id: int) -> None:
             job_hash, resume_hash = job.content_hash, resume_fingerprint(resume, comp_baseline)
         if row is None:
             raise NoProviderError("No active AI provider is configured")
-        data = await build_provider(provider_config(row)).complete_json(SYSTEM, prompt, SCHEMA)
+        data = await build_provider(task_config(row, "writing")).complete_json(SYSTEM, prompt, SCHEMA)
         body = data.get("letter")
         if not isinstance(body, str) or not body.strip():
             raise ValueError("The model returned an empty letter")

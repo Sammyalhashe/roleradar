@@ -16,6 +16,9 @@
     base_url: string
     api_key: string
     model: string
+    rank_model: string
+    review_model: string
+    writing_model: string
     web_search: boolean
     timeout_s: number
     concurrency: number
@@ -45,6 +48,9 @@
       base_url: first?.default_base_url ?? '',
       api_key: '',
       model: first?.default_model ?? '',
+      rank_model: '',
+      review_model: '',
+      writing_model: '',
       web_search: false,
       timeout_s: 120,
       concurrency: 4,
@@ -61,6 +67,9 @@
       base_url: provider.base_url ?? '',
       api_key: '',
       model: provider.model,
+      rank_model: provider.rank_model ?? '',
+      review_model: provider.review_model ?? '',
+      writing_model: provider.writing_model ?? '',
       web_search: provider.web_search ?? false,
       timeout_s: provider.timeout_s ?? 120,
       concurrency: provider.concurrency ?? 4,
@@ -104,6 +113,9 @@
       name: current.name.trim(),
       base_url: CLI_TYPES.includes(current.type) ? null : current.base_url.trim() || null,
       model: current.model.trim(),
+      rank_model: current.rank_model.trim() || null,
+      review_model: current.review_model.trim() || null,
+      writing_model: current.writing_model.trim() || null,
       web_search: current.web_search,
       timeout_s: Number(current.timeout_s),
       concurrency: Number(current.concurrency),
@@ -137,6 +149,9 @@
         name: fields.name,
         base_url: fields.base_url,
         model: fields.model,
+        rank_model: fields.rank_model,
+        review_model: fields.review_model,
+        writing_model: fields.writing_model,
         web_search: fields.web_search,
         timeout_s: fields.timeout_s,
         concurrency: fields.concurrency,
@@ -252,6 +267,24 @@
           <label class="label" for="prov-model">Model</label>
           <input id="prov-model" class="input font-mono" data-testid="provider-model" bind:value={form.model} />
         </div>
+
+        <div class="grid grid-cols-3 gap-3 max-md:grid-cols-1">
+          <div>
+            <label class="label" for="prov-rank-model">Ranking model (blank = main model)</label>
+            <input id="prov-rank-model" class="input font-mono" data-testid="provider-rank-model" bind:value={form.rank_model} />
+          </div>
+          <div>
+            <label class="label" for="prov-review-model">Review model (blank = off)</label>
+            <input id="prov-review-model" class="input font-mono" data-testid="provider-review-model" bind:value={form.review_model} />
+          </div>
+          <div>
+            <label class="label" for="prov-writing-model">Writing model (blank = main model)</label>
+            <input id="prov-writing-model" class="input font-mono" data-testid="provider-writing-model" bind:value={form.writing_model} />
+          </div>
+        </div>
+        <p class="text-xs text-zinc-500" data-testid="provider-task-models-hint">
+          Changing the ranking model re-ranks your jobs with it. The review model re-checks top matches after ranking.
+        </p>
 
         <div class="grid grid-cols-3 gap-3 max-md:grid-cols-1">
           <label class="flex items-center gap-2 self-end pb-1">

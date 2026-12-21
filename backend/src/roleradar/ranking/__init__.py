@@ -117,6 +117,7 @@ async def rank_job(
     row.buzzword_decode = [b.model_dump() for b in result.buzzword_decode]
     row.missing_or_watchouts = list(result.missing_or_watchouts)
     row.raw = raw
+    row.reviewed_model, row.first_pass = None, None
     row.created_at = utcnow()
     session.add(row)
     try:

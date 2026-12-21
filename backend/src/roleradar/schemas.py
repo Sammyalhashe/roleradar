@@ -93,6 +93,11 @@ class RankingResult(BaseModel):
     missing_or_watchouts: list[str] = []
 
 
+class FirstPass(BaseModel):
+    fit_score: int
+    verdict: Verdict
+
+
 class RankingOut(ORM):
     id: int
     resume_id: int
@@ -107,6 +112,8 @@ class RankingOut(ORM):
     buzzword_decode: list[BuzzwordDecode]
     missing_or_watchouts: list[str]
     created_at: datetime
+    reviewed_model: str | None = None
+    first_pass: FirstPass | None = None
 
 
 class JobBase(ORM):
@@ -393,6 +400,9 @@ class ProviderBase(BaseModel):
     name: str
     base_url: str | None = None
     model: str
+    rank_model: str | None = None
+    review_model: str | None = None
+    writing_model: str | None = None
     web_search: bool = False
     timeout_s: int = Field(default=120, ge=5, le=1800)
     concurrency: int = Field(default=4, ge=1, le=64)
@@ -408,6 +418,9 @@ class ProviderUpdate(BaseModel):
     name: str | None = None
     base_url: str | None = None
     model: str | None = None
+    rank_model: str | None = None
+    review_model: str | None = None
+    writing_model: str | None = None
     web_search: bool | None = None
     timeout_s: int | None = Field(default=None, ge=5, le=1800)
     concurrency: int | None = Field(default=None, ge=1, le=64)
@@ -462,6 +475,7 @@ class AppSettingsOut(BaseModel):
     discovery_enabled: bool = True
     discovery_interval_hours: int = Field(default=24, ge=0)
     max_rank_per_sync: int = 200
+    max_review_per_sync: int = Field(default=15, ge=0)
     notify_min_fit: int | None = Field(default=80, ge=0, le=100)
     min_credit_usd: float = Field(default=0.5, ge=0)
     ashby_form_api: bool = True

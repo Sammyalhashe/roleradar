@@ -4,6 +4,7 @@
   import { JOB_RATING_EMOJI, JOB_STATUSES, type JobRating, type ResumeOut } from '../api/types'
   import { WORK_MODE_LABELS, formatDate } from '../lib/format'
   import { queryKeys, useSetJobFeedback, useSetJobStatus } from '../lib/queries'
+  import { ui } from '../lib/ui.svelte'
   import ApplyKit from './ApplyKit.svelte'
   import CompareView from './CompareView.svelte'
   import CoverLetter from './CoverLetter.svelte'
@@ -129,7 +130,12 @@
       {/each}
 
       <section data-testid="job-feedback" class="space-y-2 rounded border border-zinc-200 p-2 dark:border-zinc-800">
-        <h3 class="label">Your take</h3>
+        <div class="flex items-center justify-between">
+          <h3 class="label">Your take</h3>
+          <button class="text-xs text-sky-600 hover:underline dark:text-sky-400" data-testid="job-feedback-learned-link" onclick={() => ui.show('resume-edit')}>
+            See what it has learned →
+          </button>
+        </div>
         <div class="flex flex-wrap items-center gap-2">
           {#each ['up', 'down'] as const as rating (rating)}
             <button

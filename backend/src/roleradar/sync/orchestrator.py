@@ -13,7 +13,13 @@ from roleradar import db, ingest, push, ranking
 from roleradar.ai import discovery
 from roleradar.ai.providers import LLMProvider, build_provider
 from roleradar.ai.providers.common import ProviderFatalError
-from roleradar.api.deps import active_provider_row, load_app_settings, provider_config
+from roleradar.api.deps import (
+    active_provider_row,
+    load_app_settings,
+    provider_config,
+    task_config,
+    task_model,
+)
 from roleradar.api.resumes import refresh_from_source
 from roleradar.config import get_settings
 from roleradar.ingest.scrape import AGGREGATOR_ATS_TYPES
@@ -28,7 +34,7 @@ from roleradar.models import (
     SyncRun,
     VerifyStatus,
 )
-from roleradar.ranking import preferences
+from roleradar.ranking import preferences, review
 from roleradar.ranking.prompt import _plain_description
 from roleradar.schemas import AppSettingsOut, SyncRequest
 
@@ -219,14 +225,18 @@ def usage_line(usage: dict[str, int]) -> str:
     )
 
 
-async def _finish(progress: _Progress, provider: LLMProvider | None, message: str, **fields) -> None:
+USAGE_KEYS = ("calls", "input_tokens", "output_tokens", "web_search_calls")
+
+
+async def _finish(progress: _Progress, providers: list[LLMProvider], message: str, **fields) -> None:
     """Close the run; the AI usage line goes last so it is the final entry of the visible log."""
-    if provider is None or not provider.usage["calls"]:
+    usage = {key: sum(p.usage[key] for p in providers) for key in USAGE_KEYS}
+    if not usage["calls"]:
         await progress.update(message, **fields)
         return
-    progress.stats["ai_usage"] = dict(provider.usage)
+    progress.stats["ai_usage"] = usage
     await progress.update(message)
-    await progress.update(usage_line(provider.usage), **fields)
+    await progress.update(usage_line(usage), **fields)
 
 
 async def _hours_since_discovery() -> float | None:
@@ -253,6 +263,7 @@ async def _run(run_id: int, request: SyncRequest) -> None:
     progress = _Progress(run_id)
     run_started_at = datetime.now(UTC)
     provider: LLMProvider | None = None
+    providers: list[LLMProvider] = []
     log.info("sync %s started options=%s", run_id, request.model_dump())
     try:
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
@@ -261,6 +272,14 @@ async def _run(run_id: int, request: SyncRequest) -> None:
                 app_settings = await load_app_settings(session)
                 provider_row = await active_provider_row(session)
                 provider = build_provider(provider_config(provider_row)) if provider_row else None
+                rank_provider, review_provider = provider, None
+                if provider_row:
+                    if task_model(provider_row, "rank") != provider_row.model:
+                        rank_provider = build_provider(task_config(provider_row, "rank"))
+                    if review_config := task_config(provider_row, "review"):
+                        review_provider = build_provider(review_config)
+                distinct = {id(p): p for p in (provider, rank_provider, review_provider) if p is not None}
+                providers = list(distinct.values())
                 resumes = await _target_resumes(session, request.resume_ids)
 
             if request.scrape:
@@ -279,13 +298,19 @@ async def _run(run_id: int, request: SyncRequest) -> None:
                     await progress.update("Ranking skipped: no active AI provider")
                 else:
                     await _rank(
-                        progress, provider, provider_row.type, provider_row.model, resumes, app_settings
+                        progress,
+                        rank_provider,
+                        provider_row.type,
+                        task_model(provider_row, "rank"),
+                        resumes,
+                        app_settings,
+                        review_provider,
                     )
 
         await _notify_new_matches(app_settings, run_started_at)
         await _finish(
             progress,
-            provider,
+            providers,
             "Sync complete",
             status="succeeded",
             phase="done",
@@ -294,7 +319,7 @@ async def _run(run_id: int, request: SyncRequest) -> None:
         log.info("sync %s finished status=succeeded stats=%s", run_id, progress.stats)
     except asyncio.CancelledError:
         await _finish(
-            progress, provider, "Cancelled", status="cancelled", phase="done", finished_at=datetime.now(UTC)
+            progress, providers, "Cancelled", status="cancelled", phase="done", finished_at=datetime.now(UTC)
         )
         log.info("sync %s finished status=cancelled stats=%s", run_id, progress.stats)
         raise
@@ -305,7 +330,7 @@ async def _run(run_id: int, request: SyncRequest) -> None:
             log.exception("sync %s failed stats=%s", run_id, progress.stats)
         await _finish(
             progress,
-            provider,
+            providers,
             f"Failed: {e}",
             status="failed",
             phase="done",
@@ -559,7 +584,41 @@ async def _distill_preferences(progress, session, provider: LLMProvider, resume:
     return stored
 
 
-async def _rank(progress, provider: LLMProvider, provider_type, model, resumes, app_settings) -> None:
+async def _review(
+    progress, review_provider: LLMProvider, provider_type, model, resumes: list[Resume], app_settings
+) -> None:
+    """Second pass over the top rankings; a failure here never fails the sync."""
+    for resume in resumes:
+        try:
+            result = await review.review_rankings(
+                db.sessionmaker(),
+                review_provider,
+                resume,
+                app_settings.comp_baseline,
+                app_settings.max_review_per_sync,
+                provider_type,
+                model,
+            )
+        except Exception:
+            log.exception("review failed resume_id=%s", resume.id)
+            await progress.update(f"[{resume.label}] review failed; first-pass rankings kept")
+            continue
+        if result.reviewed:
+            await progress.update(f"[{resume.label}] reviewed {result.reviewed} ({result.changed} changed)")
+        if result.aborted:
+            await progress.update(f"[{resume.label}] review stopped: {result.aborted[:MAX_RANK_ERROR_CHARS]}")
+            return
+
+
+async def _rank(
+    progress,
+    provider: LLMProvider,
+    provider_type,
+    model,
+    resumes,
+    app_settings,
+    review_provider: LLMProvider | None = None,
+) -> None:
     work: list[tuple[Resume, list[Job]]] = []
     undescribed: set[int] = set()
     async with db.sessionmaker()() as session:
@@ -617,3 +676,5 @@ async def _rank(progress, provider: LLMProvider, provider_type, model, resumes, 
             except ranking.RankingAborted as e:
                 raise SyncAborted(f"Ranking stopped: {e.reason}") from e
             await progress.update(f"[{resume.label}] ranked {len(batch)} jobs")
+    if review_provider is not None:
+        await _review(progress, review_provider, provider_type, model, resumes, app_settings)

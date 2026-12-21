@@ -10,6 +10,14 @@
   let { ranking, testIds = true }: Props = $props()
 
   const testId = (name: string) => (testIds ? name : undefined)
+
+  const REVIEW_SCORE_DELTA = 5
+  const reviewNote = $derived.by(() => {
+    const first = ranking?.first_pass
+    if (!ranking?.reviewed_model || !first) return null
+    const moved = first.verdict !== ranking.verdict || Math.abs(first.fit_score - ranking.fit_score) >= REVIEW_SCORE_DELTA
+    return moved ? `Reviewed by ${ranking.reviewed_model} · first pass ${first.fit_score} ${first.verdict}` : null
+  })
 </script>
 
 {#if !ranking}
@@ -23,6 +31,9 @@
       <span class="font-semibold">{ranking.verdict}</span>
       <span class="ml-auto font-mono text-[11px] text-zinc-500">{ranking.provider} · {ranking.model}</span>
     </div>
+    {#if reviewNote}
+      <p data-testid={testId('job-review-note')} class="text-xs text-zinc-500">{reviewNote}</p>
+    {/if}
 
     <div>
       <h3 class="label">Why it fits this resume</h3>

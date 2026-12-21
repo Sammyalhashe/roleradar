@@ -6,7 +6,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from roleradar import ranking
-from roleradar.api.deps import Session, active_provider_row, load_app_settings, require_active_provider
+from roleradar.api.deps import (
+    Session,
+    active_provider_row,
+    load_app_settings,
+    require_active_provider,
+    task_model,
+)
 from roleradar.api.resumes import get_resume_or_404
 from roleradar.models import (
     Company,
@@ -54,7 +60,7 @@ async def _rows_for_resume(
     session: AsyncSession, resume: Resume, job_ids: list[int] | None = None
 ) -> list[tuple[Job, str | None, JobStatus | None, Ranking | None, bool]]:
     active = await active_provider_row(session)
-    provider, model = (active.type, active.model) if active else (None, None)
+    provider, model = (active.type, task_model(active, "rank")) if active else (None, None)
     resume_hash = ranking.profile_hash(resume, (await load_app_settings(session)).comp_baseline)
 
     jq = select(Job, Company.category).outerjoin(Company, Job.company_id == Company.id)
@@ -261,7 +267,7 @@ async def rescore_job(session: Session, resume_id: int, job_id: int) -> JobDetai
     job = await session.get(Job, job_id)
     if job is None:
         raise HTTPException(404, "Job not found")
-    _, provider = await require_active_provider(session)
+    _, provider = await require_active_provider(session, "rank")
     settings = await load_app_settings(session)
     try:
         await ranking.rank_job(session, provider, resume, job, settings.comp_baseline, force=True)

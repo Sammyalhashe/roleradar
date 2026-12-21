@@ -139,6 +139,9 @@ def score_fit(resume_text: str, job_text: str) -> tuple[int, list[str]]:
     return min(97, 25 + 9 * sum(shared.values())), sorted(t.replace("\\", "") for t in shared)
 
 
+REVIEW_SCORE_DROP = 20
+
+
 def verdict_for(score: int) -> str:
     return next(name for name, floor in VERDICTS if score >= floor)
 
@@ -169,6 +172,9 @@ def _ranking_reply(user_prompt: str) -> tuple[LLMCall, dict[str, Any]]:
     job_block = user_prompt.split("\n## Job\n", 1)[1]
     title = re.search(r"^Title: (.*)$", job_block, re.M).group(1)
     score, matched = score_fit(resume_text, job_block)
+    reviewing = "## First-pass assessment" in user_prompt
+    if reviewing:
+        score = max(0, score - REVIEW_SCORE_DROP)
     result = {
         "fit_score": score,
         "verdict": verdict_for(score),
@@ -180,7 +186,7 @@ def _ranking_reply(user_prompt: str) -> tuple[LLMCall, dict[str, Any]]:
         "buzzword_decode": [{"phrase": "fast-paced", "meaning": "thin process and pager load"}],
         "missing_or_watchouts": ["Salary not listed"],
     }
-    call = LLMCall("ranking", None, {}, label, resume_text, title)
+    call = LLMCall("review" if reviewing else "ranking", None, {}, label, resume_text, title)
     return call, result
 
 

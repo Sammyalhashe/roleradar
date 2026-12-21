@@ -17,7 +17,8 @@ from roleradar.api.deps import (
     active_provider_row,
     load_app_settings,
     load_applicant_profile,
-    provider_config,
+    task_config,
+    task_model,
 )
 from roleradar.applykit import fill, forms, kit_fingerprint
 from roleradar.applykit.prompts import SCHEMA, SYSTEM, user_prompt
@@ -97,9 +98,9 @@ async def _generate(kit_id: int, force: bool) -> None:
         if ai_questions and row is None:
             answers |= fill.without_provider(ai_questions)
         elif ai_questions:
-            provider_name, model = row.type, row.model
+            provider_name, model = row.type, task_model(row, "writing")
             prompt = user_prompt(resume, job, ranking, profile, ai_questions)
-            reply = await build_provider(provider_config(row)).complete_json(SYSTEM, prompt, SCHEMA)
+            reply = await build_provider(task_config(row, "writing")).complete_json(SYSTEM, prompt, SCHEMA)
             answers |= fill.validate_ai_answers(ai_questions, reply)
         answers |= edited
         answers = {q.key: answers[q.key] for q in questions if q.key in answers}

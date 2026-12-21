@@ -185,6 +185,8 @@ class Ranking(Base):
     missing_or_watchouts: Mapped[list[str]] = mapped_column(default=list)
     raw: Mapped[dict[str, Any]] = mapped_column(default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reviewed_model: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)
+    first_pass: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True, default=None)
 
 
 class InterviewPrep(Base):
@@ -268,6 +270,9 @@ class Provider(Base):
     base_url: Mapped[str | None] = mapped_column(String(512))
     api_key_enc: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str] = mapped_column(String(200))
+    rank_model: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)
+    review_model: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)
+    writing_model: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)
     web_search: Mapped[bool] = mapped_column(Boolean, default=False)
     timeout_s: Mapped[int] = mapped_column(Integer, default=120)
     concurrency: Mapped[int] = mapped_column(Integer, default=4)

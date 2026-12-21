@@ -386,6 +386,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/resumes/{resume_id}/jobs/{job_id}/prep/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Prep */
+        get: operations["download_prep_api_resumes__resume_id__jobs__job_id__prep_download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/resumes/{resume_id}/jobs/{job_id}/cover-letter": {
         parameters: {
             query?: never;
@@ -785,6 +802,11 @@ export interface components {
              * @default 200
              */
             max_rank_per_sync: number;
+            /**
+             * Max Review Per Sync
+             * @default 15
+             */
+            max_review_per_sync: number;
             /**
              * Notify Min Fit
              * @default 80
@@ -1237,6 +1259,12 @@ export interface components {
              */
             force: boolean;
         };
+        /** FirstPass */
+        FirstPass: {
+            /** Fit Score */
+            fit_score: number;
+            verdict: components["schemas"]["Verdict"];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1506,6 +1534,12 @@ export interface components {
             base_url?: string | null;
             /** Model */
             model: string;
+            /** Rank Model */
+            rank_model?: string | null;
+            /** Review Model */
+            review_model?: string | null;
+            /** Writing Model */
+            writing_model?: string | null;
             /**
              * Web Search
              * @default false
@@ -1545,6 +1579,12 @@ export interface components {
             base_url?: string | null;
             /** Model */
             model: string;
+            /** Rank Model */
+            rank_model?: string | null;
+            /** Review Model */
+            review_model?: string | null;
+            /** Writing Model */
+            writing_model?: string | null;
             /**
              * Web Search
              * @default false
@@ -1609,6 +1649,12 @@ export interface components {
             base_url?: string | null;
             /** Model */
             model?: string | null;
+            /** Rank Model */
+            rank_model?: string | null;
+            /** Review Model */
+            review_model?: string | null;
+            /** Writing Model */
+            writing_model?: string | null;
             /** Web Search */
             web_search?: boolean | null;
             /** Timeout S */
@@ -1683,6 +1729,9 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Reviewed Model */
+            reviewed_model?: string | null;
+            first_pass?: components["schemas"]["FirstPass"] | null;
         };
         /** ResumeDefaults */
         ResumeDefaults: {
@@ -2825,6 +2874,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrepOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_prep_api_resumes__resume_id__jobs__job_id__prep_download_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

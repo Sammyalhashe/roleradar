@@ -1449,6 +1449,55 @@
         }
       }
     },
+    "/api/resumes/{resume_id}/jobs/{job_id}/prep/download": {
+      "get": {
+        "tags": [
+          "prep"
+        ],
+        "summary": "Download Prep",
+        "operationId": "download_prep_api_resumes__resume_id__jobs__job_id__prep_download_get",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Resume Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/resumes/{resume_id}/jobs/{job_id}/cover-letter": {
       "get": {
         "tags": [
@@ -2729,6 +2778,12 @@
             "title": "Max Rank Per Sync",
             "default": 200
           },
+          "max_review_per_sync": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Max Review Per Sync",
+            "default": 15
+          },
           "notify_min_fit": {
             "anyOf": [
               {
@@ -3813,6 +3868,23 @@
         "type": "object",
         "title": "CoverLetterRequest"
       },
+      "FirstPass": {
+        "properties": {
+          "fit_score": {
+            "type": "integer",
+            "title": "Fit Score"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/Verdict"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fit_score",
+          "verdict"
+        ],
+        "title": "FirstPass"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4654,6 +4726,39 @@
             "type": "string",
             "title": "Model"
           },
+          "rank_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Model"
+          },
+          "review_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Model"
+          },
+          "writing_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Model"
+          },
           "web_search": {
             "type": "boolean",
             "title": "Web Search",
@@ -4727,6 +4832,39 @@
           "model": {
             "type": "string",
             "title": "Model"
+          },
+          "rank_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Model"
+          },
+          "review_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Model"
+          },
+          "writing_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Model"
           },
           "web_search": {
             "type": "boolean",
@@ -4921,6 +5059,39 @@
               }
             ],
             "title": "Model"
+          },
+          "rank_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Model"
+          },
+          "review_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Model"
+          },
+          "writing_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Model"
           },
           "web_search": {
             "anyOf": [
@@ -5127,6 +5298,27 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "reviewed_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed Model"
+          },
+          "first_pass": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FirstPass"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

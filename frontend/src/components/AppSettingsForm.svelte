@@ -64,6 +64,10 @@
         <input id="set-max-rank" class="input" type="number" min="0" bind:value={draft.max_rank_per_sync} />
       </div>
       <div>
+        <label class="label" for="set-max-review">Max jobs reviewed per sync</label>
+        <input id="set-max-review" class="input" type="number" min="0" bind:value={draft.max_review_per_sync} />
+      </div>
+      <div>
         <label class="label" for="set-discovery-hours">AI discovery at most every (hours)</label>
         <input id="set-discovery-hours" class="input" type="number" min="0" bind:value={draft.discovery_interval_hours} />
       </div>
