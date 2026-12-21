@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 
 import httpx
 import pytest
@@ -682,8 +683,12 @@ async def test_429_gives_up_after_three_retries(llm):
 
 async def test_429_wait_is_capped(llm, monkeypatch):
     waits: list[float] = []
+    real_sleep = asyncio.sleep
 
     async def fake_sleep(seconds):
+        # Patching asyncio.sleep is process-wide; the mock server's uvicorn thread must keep real sleeps.
+        if threading.current_thread() is not threading.main_thread():
+            return await real_sleep(seconds)
         waits.append(seconds)
 
     monkeypatch.setattr(common.asyncio, "sleep", fake_sleep)
