@@ -19,6 +19,7 @@ from roleradar.ai.providers import ProviderConfig, build_provider
 from roleradar.api.deps import save_app_settings
 from roleradar.config import get_settings
 from roleradar.models import (
+    OWNER_ID,
     AppSetting,
     Job,
     JobStatus,
@@ -102,7 +103,6 @@ async def _ranked_job(
         title=title,
         normalized_title=title.lower(),
         content_hash="h",
-        notified_at=datetime.now(UTC) if notified else None,
     )
     session.add(job)
     await session.flush()
@@ -119,6 +119,8 @@ async def _ranked_job(
             created_at=ranked_at or datetime.now(UTC),
         )
     )
+    if notified:
+        session.add(JobStatus(resume_id=resume.id, job_id=job.id, notified_at=datetime.now(UTC)))
     await session.commit()
     return job
 
@@ -170,17 +172,18 @@ async def test_notify_sends_one_summary_for_a_new_strong_match_and_marks_it(clie
         await _subscribe(s)
         strong = await _ranked_job(s, "Strong", 90)
 
-        count = await push.notify_new_matches(s, run_started, min_fit=80)
+        count = await push.notify_new_matches(s, OWNER_ID, run_started, min_fit=80)
 
         assert count == 1
-        assert (await s.get(Job, strong.id)).notified_at is not None
+        resume = await s.scalar(select(Resume))
+        assert (await s.get(JobStatus, (resume.id, strong.id))).notified_at is not None
     [call] = sent
     assert call["data"]["title"] == "1 new match"
     assert call["data"]["body"] == "Strong @ Acme (90)"
     assert call["data"]["url"] == "/"
 
     async with db.sessionmaker()() as s:
-        assert await push.notify_new_matches(s, run_started, min_fit=80) == 0
+        assert await push.notify_new_matches(s, OWNER_ID, run_started, min_fit=80) == 0
     assert len(sent) == 1
 
 
@@ -196,7 +199,7 @@ async def test_notify_skips_low_fit_old_rankings_notified_and_dismissed_jobs(cli
         s.add(JobStatus(resume_id=resume.id, job_id=dismissed.id, status="dismissed"))
         await s.commit()
 
-        assert await push.notify_new_matches(s, run_started, min_fit=80) == 0
+        assert await push.notify_new_matches(s, OWNER_ID, run_started, min_fit=80) == 0
     assert sent == []
 
 
@@ -207,7 +210,7 @@ async def test_notify_lists_only_the_top_three_in_a_single_push(client, sent):
         for title, fit in [("A", 81), ("B", 99), ("C", 85), ("D", 90)]:
             await _ranked_job(s, title, fit)
 
-        assert await push.notify_new_matches(s, run_started, min_fit=80) == 4
+        assert await push.notify_new_matches(s, OWNER_ID, run_started, min_fit=80) == 4
     [call] = sent
     assert call["data"]["title"] == "4 new matches"
     assert call["data"]["body"] == "B @ Acme (99), D @ Acme (90), C @ Acme (85)"
@@ -225,7 +228,7 @@ async def test_gone_subscription_is_deleted_and_other_errors_are_swallowed(clien
         await _subscribe(s, "https://push.example/gone")
         await _subscribe(s, "https://push.example/flaky")
 
-        assert await push.send(s, {"title": "t"}) == 0
+        assert await push.send(s, OWNER_ID, {"title": "t"}) == 0
 
         endpoints = set((await s.execute(select(PushSubscription.endpoint))).scalars())
     assert endpoints == {"https://push.example/flaky"}
@@ -310,7 +313,7 @@ async def test_payload_is_really_encrypted_for_the_browser_keypair(client, monke
         )
         await s.commit()
 
-        assert await push.send(s, {"title": "hello", "body": "world"}) == 1
+        assert await push.send(s, OWNER_ID, {"title": "hello", "body": "world"}) == 1
 
     [request] = posted
     assert request["headers"]["authorization"].startswith("vapid ")
@@ -370,9 +373,9 @@ async def test_native_token_rejects_unknown_platforms(client):
 
 async def test_has_subscriptions_counts_native_tokens(client):
     async with db.sessionmaker()() as s:
-        assert await push.has_subscriptions(s) is False
+        assert await push.has_subscriptions(s, OWNER_ID) is False
         await _native_token(s)
-        assert await push.has_subscriptions(s) is True
+        assert await push.has_subscriptions(s, OWNER_ID) is True
 
 
 @respx.mock
@@ -382,7 +385,7 @@ async def test_send_posts_a_notification_message_to_fcm_for_each_native_token(cl
         await _native_token(s, "tok-1")
         await _native_token(s, "tok-2")
 
-        delivered = await push.send(s, {"title": "T", "body": "B", "url": "/jobs/3"})
+        delivered = await push.send(s, OWNER_ID, {"title": "T", "body": "B", "url": "/jobs/3"})
 
     assert delivered == 2
     bodies = [json.loads(c.request.content) for c in route.calls]
@@ -409,7 +412,7 @@ async def test_unregistered_and_missing_tokens_are_deleted_and_other_errors_kept
         for token in ("unregistered", "missing", "flaky"):
             await _native_token(s, token)
 
-        assert await push.send(s, {"title": "t"}) == 0
+        assert await push.send(s, OWNER_ID, {"title": "t"}) == 0
 
         remaining = set((await s.execute(select(NativePushToken.token))).scalars())
     assert remaining == {"flaky"}
@@ -423,7 +426,7 @@ async def test_fcm_is_skipped_when_no_credentials_are_configured(client, monkeyp
     async with db.sessionmaker()() as s:
         await _native_token(s)
 
-        assert await push.send(s, {"title": "t"}) == 0
+        assert await push.send(s, OWNER_ID, {"title": "t"}) == 0
 
         assert (await s.scalar(select(NativePushToken.token))) == "tok-1"
     assert not route.called
@@ -436,7 +439,7 @@ async def test_send_fans_out_to_web_push_and_fcm(client, sent, fcm_configured):
         with respx.mock:
             respx.post(FCM_SEND_URL).respond(200, json={})
 
-            assert await push.send(s, {"title": "t"}) == 2
+            assert await push.send(s, OWNER_ID, {"title": "t"}) == 2
     assert len(sent) == 1
 
 

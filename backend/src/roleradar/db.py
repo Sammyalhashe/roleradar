@@ -49,10 +49,14 @@ def _add_missing_nullable_columns(sync_conn) -> None:
 
 
 async def create_all() -> None:
+    from roleradar.migrate import migrate_to_multiuser
+
     assert _engine is not None
     async with _engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_add_missing_nullable_columns)
+    async with sessionmaker()() as session:
+        await migrate_to_multiuser(session)
 
 
 def sessionmaker() -> async_sessionmaker[AsyncSession]:

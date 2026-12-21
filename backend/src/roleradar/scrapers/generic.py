@@ -1,3 +1,4 @@
+import json
 import os
 import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
@@ -8,22 +9,45 @@ from urllib.parse import urljoin
 import httpx
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
+from roleradar.ai import tools
+from roleradar.config import get_settings
 from roleradar.scrapers.base import CompanyRef, ProbeResult, RawPosting
 from roleradar.scrapers.jsonld import extract_job_postings
 
 URL_KEYS = ("absolute_url", "hostedUrl", "jobUrl", "applyUrl", "url", "link")
 TITLE_KEYS = ("title", "text", "name", "position")
 JOB_PATH_HINTS = ("/job", "/career", "/position", "/opening", "/role")
+MAX_CAREERS_PAGE_BYTES = 10 * 1024 * 1024
 NON_JOB_LINK_TEXT = {"careers", "jobs", "open roles", "open positions", "apply", "view all jobs", "home"}
+
+
+async def guard_request(route, allowed: set[tuple[str, int]]) -> None:
+    """Every browser request, redirect hops included, must pass the same SSRF guard as plain fetches."""
+    url = route.request.url
+    for _ in range(tools.MAX_REDIRECTS + 1):
+        try:
+            await tools.ensure_public_url(url, allowed)
+        except tools.BlockedURLError:
+            break
+        # The browser follows a fulfilled redirect without routing it again, so hops are followed here.
+        response = await route.fetch(url=url, max_redirects=0)
+        location = response.headers.get("location")
+        if not (300 <= response.status < 400 and location):
+            await route.fulfill(response=response)
+            return
+        url = urljoin(url, location)
+    await route.abort("blockedbyclient")
 
 
 async def render_page(url: str) -> str:
     from playwright.async_api import async_playwright  # noqa: PLC0415  (heavy, optional)
 
+    allowed = get_settings().fetch_allowed_host_ports
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()
         try:
-            page = await browser.new_page()
+            page = await browser.new_page(service_workers="block")
+            await page.route("**/*", lambda route: guard_request(route, allowed))
             await page.goto(url, wait_until="networkidle", timeout=20_000)
             return await page.content()
         finally:
@@ -143,12 +167,17 @@ class GenericConnector:
         url = company.careers_url
         if not url:
             return []
-        response = await client.get(url)
-        response.raise_for_status()
-        text = response.text
+        fetched = await tools.fetch_bytes(
+            client,
+            url,
+            get_settings().fetch_allowed_host_ports,
+            max_bytes=MAX_CAREERS_PAGE_BYTES,
+            truncate=False,
+        )
+        url, text = fetched.url, fetched.text
         stripped = text.lstrip()
-        if "json" in response.headers.get("content-type", "") or stripped[:1] in "{[":
-            return _from_json(response.json(), company, url)
+        if "json" in fetched.content_type or stripped[:1] in "{[":
+            return _from_json(json.loads(text), company, url)
         if stripped.startswith("<?xml") or "<rss" in stripped[:500] or "<feed" in stripped[:500]:
             return _from_feed(text, company)
         postings = _from_html(text, company, url, with_links=False)

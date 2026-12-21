@@ -483,10 +483,17 @@ class ConnectionTestResult(BaseModel):
     model_available: bool | None = None
 
 
-class AppSettingsOut(BaseModel):
+class SystemSettings(BaseModel):
+    """Server-wide settings, admin only."""
+
     searxng_url: str | None = None
-    comp_baseline: int = Field(default_factory=lambda: get_settings().default_comp_baseline)
     sync_interval_minutes: int = 0
+    discovery_interval_hours: int = Field(default=24, ge=0)
+    ashby_form_api: bool = True
+
+
+class UserSettings(BaseModel):
+    comp_baseline: int = Field(default_factory=lambda: get_settings().default_comp_baseline)
     prefilter_enabled: bool = True
     prefilter_exclude_title_patterns: list[str] = [
         r"\bintern(ship)?\b",
@@ -509,12 +516,24 @@ class AppSettingsOut(BaseModel):
     prefilter_require_engineering: bool = True
     prefilter_target_locations: list[str] = []
     discovery_enabled: bool = True
-    discovery_interval_hours: int = Field(default=24, ge=0)
     max_rank_per_sync: int = 200
     max_review_per_sync: int = Field(default=15, ge=0)
     notify_min_fit: int | None = Field(default=80, ge=0, le=100)
     min_credit_usd: float = Field(default=0.5, ge=0)
-    ashby_form_api: bool = True
+
+
+class AppSettingsOut(SystemSettings, UserSettings):
+    """The settings one user's work runs with: the system's plus their own."""
+
+
+class MeOut(BaseModel):
+    email: str
+    name: str
+    is_admin: bool
+
+
+class StarterWatchlistOut(BaseModel):
+    subscribed: int
 
 
 class PushKeyOut(BaseModel):

@@ -12,7 +12,7 @@ from roleradar import db
 from roleradar.ai.providers import LLMProvider, ProviderConfig
 from roleradar.applykit import fill, forms, runner
 from roleradar.config import get_settings
-from roleradar.models import ApplyKit, Company, CoverLetter, Job, Provider, Resume
+from roleradar.models import OWNER_ID, ApplyKit, Company, CoverLetter, Job, Provider, Resume, UserCompany
 from roleradar.schemas import ApplicantProfile, ApplyQuestion
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ats" / "greenhouse_job_questions.json"
@@ -115,6 +115,7 @@ async def _setup(tmp_path, with_provider: bool = True) -> tuple[int, int]:
         company = Company(name="Acme", category="Trading", ats_type="greenhouse", slug="acme")
         s.add(company)
         await s.flush()
+        s.add(UserCompany(user_id=OWNER_ID, company_id=company.id, category="Trading"))
         resume = Resume(
             label="Systems",
             filename="resume.md",
@@ -384,10 +385,10 @@ async def test_ashby_form_api_can_be_switched_off():
 
 
 async def test_the_ashby_setting_defaults_on_and_round_trips(client):
-    assert (await client.get("/api/settings")).json()["ashby_form_api"] is True
-    saved = await client.put("/api/settings", json={"ashby_form_api": False})
+    assert (await client.get("/api/admin/settings")).json()["ashby_form_api"] is True
+    saved = await client.put("/api/admin/settings", json={"ashby_form_api": False})
     assert saved.json()["ashby_form_api"] is False
-    assert (await client.get("/api/settings")).json()["ashby_form_api"] is False
+    assert (await client.get("/api/admin/settings")).json()["ashby_form_api"] is False
 
 
 # --- legal acknowledgements ----------------------------------------------------------------------
@@ -888,7 +889,7 @@ async def _ashby_setup(client, tmp_path, **settings) -> tuple[int, int]:
         await s.commit()
     await _save_profile(client)
     if settings:
-        assert (await client.put("/api/settings", json=settings)).status_code == 200
+        assert (await client.put("/api/admin/settings", json=settings)).status_code == 200
     return resume_id, job_id
 
 

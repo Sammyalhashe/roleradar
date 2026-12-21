@@ -35,8 +35,8 @@ def _reset(found: JobContacts, provider: str | None, model: str | None) -> None:
     found.updated_at = utcnow()
 
 
-async def start(job_id: int, force: bool = False) -> JobContacts:
-    """Start (or return the in-flight) lookup; a ready one is only redone when forced."""
+async def start(job_id: int, user_id: int, force: bool = False) -> JobContacts:
+    """Start (or return the in-flight) lookup with the user's provider; a ready one is redone if forced."""
     async with _start_lock:
         async with db.sessionmaker()() as session:
             if await session.get(Job, job_id) is None:
@@ -51,21 +51,21 @@ async def start(job_id: int, force: bool = False) -> JobContacts:
             else:
                 found = JobContacts(job_id=job_id)
                 session.add(found)
-            row = await active_provider_row(session)
+            row = await active_provider_row(session, user_id)
             _reset(found, row.type if row else None, row.model if row else None)
             await session.commit()
-        task = asyncio.create_task(_generate(found.id, job_id))
+        task = asyncio.create_task(_generate(found.id, job_id, user_id))
         _tasks.add(task)
         task.add_done_callback(_tasks.discard)
         return found
 
 
-async def _generate(contacts_id: int, job_id: int) -> None:
+async def _generate(contacts_id: int, job_id: int, user_id: int) -> None:
     try:
         async with db.sessionmaker()() as session:
             job = await session.get(Job, job_id)
-            app_settings = await load_app_settings(session)
-            row = await active_provider_row(session)
+            app_settings = await load_app_settings(session, user_id)
+            row = await active_provider_row(session, user_id)
         provider = build_provider(provider_config(row)) if row else None
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
             result = await build_contacts(job, provider, row, app_settings, client)

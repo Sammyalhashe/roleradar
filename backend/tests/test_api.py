@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from roleradar import db
 from roleradar.config import get_settings
-from roleradar.models import Company, Job, Provider, Ranking
+from roleradar.models import OWNER_ID, Job, JobFilter, Provider, Ranking, UserCompany
 
 
 @pytest.fixture
@@ -47,9 +47,10 @@ async def _add_job(title: str, company: str, *, passed: bool = True) -> int:
             work_mode="hybrid",
             description=f"{title} at {company}",
             content_hash=hashlib.sha256(title.encode()).hexdigest(),
-            prefilter_passed=passed,
         )
         s.add(job)
+        await s.flush()
+        s.add(JobFilter(user_id=OWNER_ID, job_id=job.id, passed=passed))
         await s.commit()
         return job.id
 
@@ -261,7 +262,7 @@ async def test_company_priority_round_trips_with_normal_stored_as_null(client):
     reset = (await client.patch(f"/api/companies/{created['id']}", json={"priority": "normal"})).json()
     assert reset["priority"] == "normal"
     async with db.sessionmaker()() as s:
-        assert (await s.get(Company, created["id"])).priority is None
+        assert (await s.get(UserCompany, (OWNER_ID, created["id"]))).priority is None
 
     untouched = (await client.patch(f"/api/companies/{created['id']}", json={"enabled": False})).json()
     assert untouched["priority"] == "normal"

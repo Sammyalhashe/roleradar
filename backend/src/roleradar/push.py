@@ -21,6 +21,7 @@ from roleradar.models import (
     NativePushToken,
     PushSubscription,
     Ranking,
+    Resume,
     utcnow,
 )
 
@@ -72,13 +73,14 @@ def _send_one(subscription: PushSubscription, payload: str, vapid: Vapid02) -> N
     )
 
 
-async def send(session: AsyncSession, payload: dict[str, Any]) -> int:
-    """Push to every device (Web Push and FCM); returns how many accepted. Never raises on failure."""
-    return await _send_web_push(session, payload) + await push_fcm.send(session, payload)
+async def send(session: AsyncSession, user_id: int, payload: dict[str, Any]) -> int:
+    """Push to the user's devices (Web Push and FCM); returns how many accepted. Never raises on failure."""
+    return await _send_web_push(session, user_id, payload) + await push_fcm.send(session, user_id, payload)
 
 
-async def _send_web_push(session: AsyncSession, payload: dict[str, Any]) -> int:
-    subscriptions = list((await session.execute(select(PushSubscription))).scalars())
+async def _send_web_push(session: AsyncSession, user_id: int, payload: dict[str, Any]) -> int:
+    query = select(PushSubscription).where(PushSubscription.user_id == user_id)
+    subscriptions = list((await session.execute(query)).scalars())
     if not subscriptions:
         return 0
     vapid, _ = await _load_vapid(session)
@@ -102,35 +104,41 @@ async def _send_web_push(session: AsyncSession, payload: dict[str, Any]) -> int:
     return delivered
 
 
-async def has_subscriptions(session: AsyncSession) -> bool:
+async def has_subscriptions(session: AsyncSession, user_id: int) -> bool:
     for model in (PushSubscription, NativePushToken):
-        if (await session.scalar(select(model.id).limit(1))) is not None:
+        if (await session.scalar(select(model.id).where(model.user_id == user_id).limit(1))) is not None:
             return True
     return False
 
 
-async def notify_new_matches(session: AsyncSession, run_started_at: datetime, min_fit: int) -> int:
-    dismissed = exists().where(
+async def notify_new_matches(
+    session: AsyncSession, user_id: int, run_started_at: datetime, min_fit: int
+) -> int:
+    """One summary push of the user's new strong rankings; each (resume, job) is announced once."""
+    handled = exists().where(
         JobStatus.resume_id == Ranking.resume_id,
         JobStatus.job_id == Job.id,
-        JobStatus.status == JobStatusValue.dismissed,
+        (JobStatus.status == JobStatusValue.dismissed) | JobStatus.notified_at.is_not(None),
     )
     rows = (
         await session.execute(
-            select(Job, Ranking.fit_score)
+            select(Job, Ranking.fit_score, Ranking.resume_id)
             .join(Ranking, Ranking.job_id == Job.id)
+            .join(Resume, Resume.id == Ranking.resume_id)
             .where(
-                Job.notified_at.is_(None),
+                Resume.user_id == user_id,
                 Ranking.fit_score >= min_fit,
                 Ranking.created_at >= run_started_at,
-                ~dismissed,
+                ~handled,
             )
             .order_by(Ranking.fit_score.desc(), Job.id)
         )
     ).all()
     best: dict[int, tuple[Job, int]] = {}
-    for job, fit in rows:
+    pairs: set[tuple[int, int]] = set()
+    for job, fit, resume_id in rows:
         best.setdefault(job.id, (job, fit))
+        pairs.add((resume_id, job.id))
     if not best:
         return 0
     matches = list(best.values())
@@ -138,10 +146,15 @@ async def notify_new_matches(session: AsyncSession, run_started_at: datetime, mi
     count = len(matches)
     await send(
         session,
+        user_id,
         {"title": f"{count} new match{'' if count == 1 else 'es'}", "body": top, "url": "/"},
     )
     now = utcnow()
-    for job, _ in matches:
-        job.notified_at = now
+    for resume_id, job_id in pairs:
+        status = await session.get(JobStatus, (resume_id, job_id))
+        if status is None:
+            session.add(JobStatus(resume_id=resume_id, job_id=job_id, notified_at=now))
+        else:
+            status.notified_at = now
     await session.commit()
     return count

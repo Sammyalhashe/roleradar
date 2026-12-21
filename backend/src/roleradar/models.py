@@ -16,9 +16,19 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+OWNER_ID = 1
+AGGREGATOR_ATS_TYPES = {"hn", "builtin"}
+
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _owner_fk(default: int | None = OWNER_ID):
+    # Nullable so db.py can add it to old tables; unset rows belong to the owner, as the migration decides.
+    return mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True, default=default
+    )
 
 
 class Base(DeclarativeBase):
@@ -72,10 +82,24 @@ class WorkMode(StrEnum):
     unknown = "unknown"
 
 
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    settings: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    applicant_profile: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    last_discovery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Resume(Base):
     __tablename__ = "resumes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = _owner_fk()
     label: Mapped[str] = mapped_column(String(120))
     filename: Mapped[str] = mapped_column(String(255))
     file_type: Mapped[str] = mapped_column(String(8))
@@ -104,7 +128,8 @@ class Company(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
-    category: Mapped[str] = mapped_column(String(100), index=True)
+    # category, enabled and priority are per user now (UserCompany); kept for the NOT NULL legacy column.
+    category: Mapped[str] = mapped_column(String(100), index=True, default="")
     ats_type: Mapped[str] = mapped_column(String(20))
     slug: Mapped[str | None] = mapped_column(String(200))
     careers_url: Mapped[str | None] = mapped_column(String(512))
@@ -114,6 +139,18 @@ class Company(Base):
     verify_note: Mapped[str | None] = mapped_column(Text)
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_scraped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UserCompany(Base):
+    __tablename__ = "user_companies"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    category: Mapped[str] = mapped_column(String(100))
+    priority: Mapped[str | None] = mapped_column(String(10))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class Job(Base):
@@ -139,12 +176,28 @@ class Job(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     content_hash: Mapped[str] = mapped_column(String(64))
+    # Legacy: prefilter_* moved to JobFilter and notified_at to JobStatus; no longer read.
     prefilter_passed: Mapped[bool] = mapped_column(Boolean, default=True)
     prefilter_reason: Mapped[str | None] = mapped_column(String(200))
     prefilter_override: Mapped[bool] = mapped_column(Boolean, default=False)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    discovered_for_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True, default=None
+    )
+
+
+class JobFilter(Base):
+    __tablename__ = "job_filters"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    passed: Mapped[bool] = mapped_column(Boolean, default=True)
+    reason: Mapped[str | None] = mapped_column(String(200))
+    override: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class JobStatus(Base):
@@ -158,6 +211,7 @@ class JobStatus(Base):
     feedback: Mapped[str | None] = mapped_column(String(4), nullable=True, default=None)
     feedback_note: Mapped[str | None] = mapped_column(String(500), nullable=True, default=None)
     feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
 
 class Ranking(Base):
@@ -281,6 +335,7 @@ class Provider(Base):
     __tablename__ = "providers"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = _owner_fk()
     type: Mapped[str] = mapped_column(String(20))
     name: Mapped[str] = mapped_column(String(120))
     base_url: Mapped[str | None] = mapped_column(String(512))
@@ -309,6 +364,7 @@ class PushSubscription(Base):
     __tablename__ = "push_subscriptions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = _owner_fk()
     endpoint: Mapped[str] = mapped_column(String(2048), unique=True)
     p256dh: Mapped[str] = mapped_column(String(256))
     auth: Mapped[str] = mapped_column(String(64))
@@ -319,6 +375,7 @@ class NativePushToken(Base):
     __tablename__ = "native_push_tokens"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = _owner_fk()
     token: Mapped[str] = mapped_column(String(512), unique=True)
     platform: Mapped[str] = mapped_column(String(16), default="android")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -329,6 +386,8 @@ class SyncRun(Base):
     __tablename__ = "sync_runs"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Who started it; None is the scheduler.
+    user_id: Mapped[int | None] = _owner_fk(None)
     status: Mapped[str] = mapped_column(String(12), default="running")
     phase: Mapped[str] = mapped_column(String(20), default="queued")
     options: Mapped[dict[str, Any]] = mapped_column(default=dict)

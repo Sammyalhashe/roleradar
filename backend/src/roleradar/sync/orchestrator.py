@@ -13,6 +13,7 @@ from roleradar import db, ingest, push, ranking
 from roleradar.ai import discovery
 from roleradar.ai.providers import LLMProvider, build_provider
 from roleradar.ai.providers.common import ProviderFatalError
+from roleradar.api.companies import find_board
 from roleradar.api.deps import (
     active_provider_row,
     load_app_settings,
@@ -24,6 +25,7 @@ from roleradar.api.resumes import refresh_from_source
 from roleradar.config import get_settings
 from roleradar.ingest.scrape import AGGREGATOR_ATS_TYPES
 from roleradar.models import (
+    OWNER_ID,
     AppSetting,
     Company,
     Job,
@@ -32,8 +34,11 @@ from roleradar.models import (
     Ranking,
     Resume,
     SyncRun,
+    User,
+    UserCompany,
     VerifyStatus,
 )
+from roleradar.ownership import filter_join, passes_filter, visible_jobs
 from roleradar.ranking import preferences, review
 from roleradar.ranking.prompt import _plain_description
 from roleradar.schemas import AppSettingsOut, SyncRequest
@@ -47,7 +52,9 @@ MAX_RANK_ERROR_CHARS = 200
 MIN_DESCRIPTION_CHARS = 200
 AI_DISCOVERED_CATEGORY = "AI Discovered"
 SEEDED_KEY = "watchlist_seeded"
-DISCOVERY_LAST_RUN_KEY = "discovery_last_run"
+LOG_TAG = "@"
+# No user has id 0, so lines tagged with it reach admins only.
+ADMINS_ONLY = 0
 
 _current: tuple[int, asyncio.Task] | None = None
 _background: set[asyncio.Task] = set()
@@ -77,6 +84,9 @@ class _Progress:
         self._flush_lock = asyncio.Lock()
         self._started = time.monotonic()
         self._phase = "queued"
+        # Lines written while set are tagged so only that user and admins see them.
+        self.user_id: int | None = None
+        self.scheduled = False
 
     async def update(self, message: str | None = None, **fields) -> None:
         phase = fields.get("phase")
@@ -91,7 +101,10 @@ class _Progress:
             self._phase = phase
         if message:
             log.info("sync %s: %s", self.run_id, message)
-            self.log = [*self.log, f"{datetime.now(UTC).strftime('%H:%M:%S')} {message}"][-LOG_TAIL:]
+            line = f"{datetime.now(UTC).strftime('%H:%M:%S')} {message}"
+            if self.user_id is not None:
+                line = f"{LOG_TAG}{self.user_id} {line}"
+            self.log = [*self.log, line][-LOG_TAIL:]
         self.fields.update(fields)
         await self._flush()
 
@@ -124,6 +137,17 @@ class _Progress:
             await session.commit()
 
 
+def visible_log(lines: list[str], viewer: User | None) -> list[str]:
+    """Untagged lines plus the viewer's own; admins and the system (None) see every line."""
+    shown = []
+    for line in lines:
+        tag, _, rest = line.partition(" ") if line.startswith(LOG_TAG) else ("", "", line)
+        if tag and viewer is not None and not viewer.is_admin and tag != f"{LOG_TAG}{viewer.id}":
+            continue
+        shown.append(rest)
+    return shown
+
+
 def _spawn(coro) -> asyncio.Task:
     task = asyncio.create_task(coro)
     _background.add(task)
@@ -135,10 +159,10 @@ def is_running() -> bool:
     return _current is not None and not _current[1].done()
 
 
-async def _require_credit() -> None:
+async def _require_credit(user_id: int) -> None:
     async with db.sessionmaker()() as session:
-        row = await active_provider_row(session)
-        minimum = (await load_app_settings(session)).min_credit_usd
+        row = await active_provider_row(session, user_id)
+        minimum = (await load_app_settings(session, user_id)).min_credit_usd
     if row is None:
         return
     try:
@@ -155,15 +179,23 @@ async def _require_credit() -> None:
         )
 
 
-async def start(request: SyncRequest, force: bool = False) -> SyncRun:
+async def start(request: SyncRequest, force: bool = False, user_id: int | None = OWNER_ID) -> SyncRun:
+    """A user's sync covers their resumes and companies; user_id None is a scheduled run over every user."""
     global _current
     async with _start_lock:
         if is_running():
             raise SyncAlreadyRunning(f"Sync run {_current[0]} is already in progress")
-        if not force and (request.rank or request.discover):
-            await _require_credit()
+        if not force and user_id is not None and (request.rank or request.discover):
+            await _require_credit(user_id)
         async with db.sessionmaker()() as session:
-            run = SyncRun(options=request.model_dump(), status="running", phase="queued", stats={}, log=[])
+            run = SyncRun(
+                user_id=user_id,
+                options=request.model_dump(),
+                status="running",
+                phase="queued",
+                stats={},
+                log=[],
+            )
             session.add(run)
             await session.commit()
         _current = (run.id, _spawn(_run(run.id, request)))
@@ -191,7 +223,7 @@ async def on_startup() -> None:
     async with db.sessionmaker()() as session:
         if await session.get(AppSetting, SEEDED_KEY) is not None:
             return
-        inserted = await ingest.seed_watchlist(session)
+        inserted = await ingest.seed_watchlist(session, OWNER_ID)
         session.add(AppSetting(key=SEEDED_KEY, value={"inserted": inserted}))
         await session.commit()
     if inserted:
@@ -236,78 +268,78 @@ async def _finish(progress: _Progress, providers: list[LLMProvider], message: st
         return
     progress.stats["ai_usage"] = usage
     await progress.update(message)
+    progress.user_id = ADMINS_ONLY if progress.scheduled else None
     await progress.update(usage_line(usage), **fields)
 
 
-async def _hours_since_discovery() -> float | None:
-    async with db.sessionmaker()() as session:
-        row = await session.get(AppSetting, DISCOVERY_LAST_RUN_KEY)
-    try:
-        return (datetime.now(UTC) - datetime.fromisoformat(row.value["at"])).total_seconds() / 3600
-    except (AttributeError, KeyError, TypeError, ValueError):
+def _hours_since(moment: datetime | None) -> float | None:
+    if moment is None:
         return None
+    aware = moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - aware).total_seconds() / 3600
 
 
-async def _record_discovery_run() -> None:
-    value = {"at": datetime.now(UTC).isoformat()}
+async def _record_discovery_run(user_id: int) -> None:
     async with db.sessionmaker()() as session:
-        row = await session.get(AppSetting, DISCOVERY_LAST_RUN_KEY)
-        if row is None:
-            session.add(AppSetting(key=DISCOVERY_LAST_RUN_KEY, value=value))
-        else:
-            row.value = value
+        (await session.get(User, user_id)).last_discovery_at = datetime.now(UTC)
         await session.commit()
 
 
 async def _run(run_id: int, request: SyncRequest) -> None:
     progress = _Progress(run_id)
     run_started_at = datetime.now(UTC)
-    provider: LLMProvider | None = None
     providers: list[LLMProvider] = []
+    failures: dict[int, str] = {}
     log.info("sync %s started options=%s", run_id, request.model_dump())
     try:
+        async with db.sessionmaker()() as session:
+            run = await session.get(SyncRun, run_id)
+            trigger = run.user_id if run else None
+            progress.scheduled = trigger is None
+            users = (
+                [trigger]
+                if trigger is not None
+                else list(await session.scalars(select(User.id).order_by(User.id)))
+            )
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-            await _refresh_url_resumes(progress, client, request.resume_ids)
-            async with db.sessionmaker()() as session:
-                app_settings = await load_app_settings(session)
-                provider_row = await active_provider_row(session)
-                provider = build_provider(provider_config(provider_row)) if provider_row else None
-                rank_provider, review_provider = provider, None
-                if provider_row:
-                    if task_model(provider_row, "rank") != provider_row.model:
-                        rank_provider = build_provider(task_config(provider_row, "rank"))
-                    if review_config := task_config(provider_row, "review"):
-                        review_provider = build_provider(review_config)
-                distinct = {id(p): p for p in (provider, rank_provider, review_provider) if p is not None}
-                providers = list(distinct.values())
-                resumes = await _target_resumes(session, request.resume_ids)
-
+            # Shared work in a scheduled run names other users' resumes and boards.
+            progress.user_id = ADMINS_ONLY if progress.scheduled else None
+            await _refresh_url_resumes(progress, client, request.resume_ids, users)
             if request.scrape:
-                await _scrape(progress, client, app_settings, request.company_ids)
-                await _refilter(progress, app_settings)
-            if request.discover and app_settings.discovery_enabled:
-                hours_ago = await _hours_since_discovery()
-                if provider is None:
-                    await progress.update("AI discovery skipped: no active AI provider")
-                elif hours_ago is not None and hours_ago < app_settings.discovery_interval_hours:
-                    await progress.update(f"AI discovery skipped (last ran {int(hours_ago)}h ago)")
-                else:
-                    await _discover(progress, client, provider, resumes, app_settings)
-            if request.rank:
-                if provider is None:
-                    await progress.update("Ranking skipped: no active AI provider")
-                else:
-                    await _rank(
-                        progress,
-                        rank_provider,
-                        provider_row.type,
-                        task_model(provider_row, "rank"),
-                        resumes,
-                        app_settings,
-                        review_provider,
+                await _scrape(progress, client, request.company_ids, trigger)
+                await _refilter(progress)
+            progress.user_id = None
+            for user_id in users:
+                progress.user_id = user_id
+                try:
+                    await _sync_user(
+                        progress, client, user_id, request, run_started_at, providers, trigger is None
                     )
+                except SyncAborted as e:
+                    if trigger is not None:
+                        raise
+                    # A scheduled run moves on to the next user; their failure stays theirs.
+                    log.warning("sync %s stopped for user %s: %s", run_id, user_id, e)
+                    await progress.update(f"Stopped: {e}")
+                    failures[user_id] = str(e)
+                finally:
+                    progress.user_id = None
 
-        await _notify_new_matches(app_settings, run_started_at)
+        if failures:
+            error = "; ".join(failures.values())
+            log.error("sync %s failed: %s stats=%s", run_id, error, progress.stats)
+            progress.stats["user_errors"] = {str(user_id): e for user_id, e in failures.items()}
+            progress.user_id = ADMINS_ONLY
+            await _finish(
+                progress,
+                providers,
+                f"Sync finished; stopped early for {len(failures)} account(s)",
+                status="failed",
+                phase="done",
+                error=error,
+                finished_at=datetime.now(UTC),
+            )
+            return
         await _finish(
             progress,
             providers,
@@ -318,12 +350,14 @@ async def _run(run_id: int, request: SyncRequest) -> None:
         )
         log.info("sync %s finished status=succeeded stats=%s", run_id, progress.stats)
     except asyncio.CancelledError:
+        progress.user_id = None
         await _finish(
             progress, providers, "Cancelled", status="cancelled", phase="done", finished_at=datetime.now(UTC)
         )
         log.info("sync %s finished status=cancelled stats=%s", run_id, progress.stats)
         raise
     except Exception as e:
+        progress.user_id = ADMINS_ONLY if progress.scheduled else None
         if isinstance(e, SyncAborted):
             log.error("sync %s failed: %s stats=%s", run_id, e, progress.stats)
         else:
@@ -339,25 +373,85 @@ async def _run(run_id: int, request: SyncRequest) -> None:
         )
 
 
-async def _notify_new_matches(app_settings: AppSettingsOut, run_started_at: datetime) -> None:
+async def _sync_user(
+    progress: _Progress,
+    client,
+    user_id: int,
+    request: SyncRequest,
+    run_started_at: datetime,
+    providers: list[LLMProvider],
+    scheduled: bool,
+) -> None:
+    """Discover, rank and review with this user's provider and settings, then notify their devices."""
+    async with db.sessionmaker()() as session:
+        app_settings = await load_app_settings(session, user_id)
+        provider_row = await active_provider_row(session, user_id)
+        provider = build_provider(provider_config(provider_row)) if provider_row else None
+        rank_provider, review_provider = provider, None
+        if provider_row:
+            if task_model(provider_row, "rank") != provider_row.model:
+                rank_provider = build_provider(task_config(provider_row, "rank"))
+            if review_config := task_config(provider_row, "review"):
+                review_provider = build_provider(review_config)
+        distinct = {id(p): p for p in (provider, rank_provider, review_provider) if p is not None}
+        providers.extend(p for p in distinct.values() if all(p is not known for known in providers))
+        resumes = await _target_resumes(session, request.resume_ids, [user_id])
+        last_discovery = (await session.get(User, user_id)).last_discovery_at
+    if scheduled and resumes and provider is not None and (request.rank or request.discover):
+        try:
+            await _require_credit(user_id)
+        except InsufficientCredits as e:
+            log.warning("scheduled sync skips AI work for user %s: %s", user_id, e)
+            await progress.update(f"AI work skipped: {e}")
+            return
+
+    if request.discover and app_settings.discovery_enabled:
+        hours_ago = _hours_since(last_discovery)
+        if provider is None:
+            await progress.update("AI discovery skipped: no active AI provider")
+        elif hours_ago is not None and hours_ago < app_settings.discovery_interval_hours:
+            await progress.update(f"AI discovery skipped (last ran {int(hours_ago)}h ago)")
+        else:
+            await _discover(progress, client, provider, resumes, app_settings, user_id)
+    if request.rank:
+        if provider is None:
+            await progress.update("Ranking skipped: no active AI provider")
+        else:
+            await _rank(
+                progress,
+                rank_provider,
+                provider_row.type,
+                task_model(provider_row, "rank"),
+                resumes,
+                app_settings,
+                review_provider,
+            )
+    await _notify_new_matches(user_id, app_settings, run_started_at)
+
+
+async def _notify_new_matches(user_id: int, app_settings: AppSettingsOut, run_started_at: datetime) -> None:
     if app_settings.notify_min_fit is None:
         return
     try:
         async with db.sessionmaker()() as session:
-            if await push.has_subscriptions(session):
-                await push.notify_new_matches(session, run_started_at, app_settings.notify_min_fit)
+            if await push.has_subscriptions(session, user_id):
+                await push.notify_new_matches(session, user_id, run_started_at, app_settings.notify_min_fit)
     except Exception:
         log.exception("push notification failed")
 
 
-async def _refresh_url_resumes(progress: _Progress, client, resume_ids: list[int] | None) -> None:
+async def _refresh_url_resumes(
+    progress: _Progress, client, resume_ids: list[int] | None, user_ids: list[int]
+) -> None:
     async with db.sessionmaker()() as session:
-        targets = [r for r in await _target_resumes(session, resume_ids) if r.source_url]
+        targets = [r for r in await _target_resumes(session, resume_ids, user_ids) if r.source_url]
         if not targets:
             return
         await progress.update(f"Refreshing {len(targets)} resume(s) from their URLs", phase="resumes")
+        shared_tag = progress.user_id
         for resume in targets:
             label = resume.label
+            progress.user_id = resume.user_id
             try:
                 if await refresh_from_source(session, client, resume):
                     await progress.update(f"Resume {label} updated from {resume.source_url}")
@@ -365,18 +459,27 @@ async def _refresh_url_resumes(progress: _Progress, client, resume_ids: list[int
                 await session.rollback()
                 log.warning("refreshing resume %s failed: %s", label, e)
                 await progress.update(f"Resume {label}: refresh failed ({e}); keeping the stored copy")
+        progress.user_id = shared_tag
 
 
-async def _target_resumes(session, resume_ids: list[int] | None) -> list[Resume]:
-    q = select(Resume).where(Resume.active).order_by(Resume.tab_order)
+async def _target_resumes(session, resume_ids: list[int] | None, user_ids: list[int]) -> list[Resume]:
+    q = select(Resume).where(Resume.active, Resume.user_id.in_(user_ids)).order_by(Resume.tab_order)
     if resume_ids:
         q = q.where(Resume.id.in_(resume_ids))
     return list((await session.execute(q)).scalars())
 
 
-async def _scrape(progress: _Progress, client, app_settings: AppSettingsOut, company_ids) -> None:
+async def _scrape(progress: _Progress, client, company_ids, user_id: int | None) -> None:
+    """Scrape the user's enabled companies, or the union of everyone's for a scheduled run."""
     async with db.sessionmaker()() as session:
-        q = select(Company).where(Company.enabled, Company.verify_status != VerifyStatus.failed)
+        q = (
+            select(Company)
+            .join(UserCompany, UserCompany.company_id == Company.id)
+            .where(UserCompany.enabled, Company.verify_status != VerifyStatus.failed)
+            .distinct()
+        )
+        if user_id is not None:
+            q = q.where(UserCompany.user_id == user_id)
         if company_ids:
             q = q.where(Company.id.in_(company_ids))
         company_ids = [c.id for c in (await session.execute(q)).scalars()]
@@ -397,7 +500,7 @@ async def _scrape(progress: _Progress, client, app_settings: AppSettingsOut, com
             async with sem, db.sessionmaker()() as session:
                 company = await session.get(Company, company_id)
                 name = company.name
-                stats = await ingest.scrape_company(session, client, company, app_settings)
+                stats = await ingest.scrape_company(session, client, company)
             await progress.bump_stats(
                 jobs_inserted=stats.inserted, jobs_updated=stats.updated, posting_errors=stats.errors
             )
@@ -413,28 +516,32 @@ async def _scrape(progress: _Progress, client, app_settings: AppSettingsOut, com
     await asyncio.gather(*(scrape_one(cid) for cid in company_ids), return_exceptions=True)
 
 
-async def _refilter(progress: _Progress, app_settings: AppSettingsOut) -> None:
+async def _refilter(progress: _Progress) -> None:
     await progress.update("Applying prefilters", phase="filtering")
     async with db.sessionmaker()() as session:
-        excluded = 0
-        for job in (await session.execute(select(Job))).scalars():
-            passed, reason = ingest.apply_prefilter(job, app_settings)
-            job.prefilter_passed, job.prefilter_reason = passed, reason
-            excluded += not passed
-        await session.commit()
-    await progress.update(f"Prefilter excluded {excluded} jobs (overridable)")
+        excluded = await ingest.refilter_all(session)
+    shared_tag = progress.user_id
+    for user_id, count in excluded.items():
+        progress.user_id = user_id
+        await progress.update(f"Prefilter excluded {count} jobs (overridable)")
+    progress.user_id = shared_tag
 
 
-async def _discover(progress, client, provider: LLMProvider, resumes: list[Resume], app_settings) -> None:
+async def _discover(
+    progress, client, provider: LLMProvider, resumes: list[Resume], app_settings, user_id: int
+) -> None:
     await progress.update("AI discovery", phase="discovering", progress_done=0, progress_total=len(resumes))
     succeeded = 0
     for i, resume in enumerate(resumes, start=1):
         try:
             async with db.sessionmaker()() as session:
-                companies = list((await session.execute(select(Company))).scalars())
+                followed = select(UserCompany.company_id).where(UserCompany.user_id == user_id)
+                companies = list(
+                    (await session.execute(select(Company).where(Company.id.in_(followed)))).scalars()
+                )
                 result = await discovery.discover(provider, resume, companies, app_settings, client)
-                stats = await ingest.upsert_postings(session, None, result.postings, app_settings)
-                added_boards = await _apply_board_suggestions(session, result.board_suggestions)
+                stats = await ingest.upsert_postings(session, None, result.postings, discovered_for=user_id)
+                added_boards = await _apply_board_suggestions(session, result.board_suggestions, user_id)
             await progress.bump_stats(discovered_jobs=stats.inserted, discovered_boards=added_boards)
             message = f"[{resume.label}] discovered {stats.inserted} new roles, {added_boards} boards"
             succeeded += 1
@@ -446,34 +553,55 @@ async def _discover(progress, client, provider: LLMProvider, resumes: list[Resum
             message = f"[{resume.label}] discovery failed ({type(e).__name__}: {e})"
         await progress.update(message, progress_done=i)
     if succeeded:
-        await _record_discovery_run()
+        await _record_discovery_run(user_id)
 
 
-async def _apply_board_suggestions(session, suggestions: list[dict]) -> int:
+async def _apply_board_suggestions(session, suggestions: list[dict], user_id: int) -> int:
+    """Add the suggested boards and subscribe the user; only admins may repoint an existing shared board."""
+    is_admin = (await session.get(User, user_id)).is_admin
     by_name = {c.name.lower(): c for c in (await session.execute(select(Company))).scalars()}
+    followed = set(
+        await session.scalars(select(UserCompany.company_id).where(UserCompany.user_id == user_id))
+    )
     added = 0
     for s in suggestions:
         name, ats_type = (s.get("name") or "").strip(), s.get("ats_type")
         if not name or ats_type not in {"greenhouse", "ashby", "lever", "custom"}:
             continue
+        category = s.get("category") or AI_DISCOVERED_CATEGORY
         existing = by_name.get(name.lower())
+        broken = existing is not None and existing.verify_status in (
+            VerifyStatus.needs_discovery,
+            VerifyStatus.failed,
+        )
+        if broken and not is_admin:
+            existing = await find_board(session, ats_type, s.get("slug"), s.get("careers_url"))
+            broken = False
         if existing is None:
-            session.add(
-                Company(
-                    name=name,
-                    category=s.get("category") or AI_DISCOVERED_CATEGORY,
-                    ats_type=ats_type,
-                    slug=s.get("slug"),
-                    careers_url=s.get("careers_url"),
-                    verify_status=VerifyStatus.unverified,
-                )
+            existing = Company(
+                name=name,
+                category=category,
+                ats_type=ats_type,
+                slug=s.get("slug"),
+                careers_url=s.get("careers_url"),
+                verify_status=VerifyStatus.unverified,
             )
+            session.add(existing)
+            await session.flush()
+            by_name.setdefault(name.lower(), existing)
             added += 1
-        elif existing.verify_status in (VerifyStatus.needs_discovery, VerifyStatus.failed):
+        elif broken:
             existing.ats_type, existing.slug = ats_type, s.get("slug") or existing.slug
             existing.careers_url = s.get("careers_url") or existing.careers_url
             existing.verify_status, existing.verify_note = VerifyStatus.unverified, "Updated by AI discovery"
             added += 1
+        elif existing.id in followed:
+            continue
+        else:
+            added += 1
+        if existing.id not in followed:
+            session.add(UserCompany(user_id=user_id, company_id=existing.id, category=category))
+            followed.add(existing.id)
     await session.commit()
     return added
 
@@ -514,6 +642,7 @@ def _interleave_by_company(
 async def _select_for_rank(
     session, resume: Resume, provider: str, model: str, comp_baseline: int, limit: int
 ) -> _RankSelection:
+    owner = await session.get(User, resume.user_id)
     ranked = set(
         (
             await session.execute(
@@ -532,16 +661,20 @@ async def _select_for_rank(
     tier = case(
         (Job.company_id.is_(None), 3),
         (Company.ats_type.in_(AGGREGATOR_ATS_TYPES), 3),
-        (Company.priority == "low", 4),
-        (Company.category == AI_DISCOVERED_CATEGORY, 2),
-        (Company.priority == "high", 0),
+        (UserCompany.priority == "low", 4),
+        (UserCompany.category == AI_DISCOVERED_CATEGORY, 2),
+        (UserCompany.priority == "high", 0),
         else_=1,
     ).label("tier")
     candidates = (
         await session.execute(
             select(Job, tier)
             .outerjoin(Company, Job.company_id == Company.id)
-            .where(Job.prefilter_passed | Job.prefilter_override)
+            .outerjoin(
+                UserCompany, (UserCompany.company_id == Job.company_id) & (UserCompany.user_id == owner.id)
+            )
+            .outerjoin(*filter_join(owner.id))
+            .where(visible_jobs(owner), passes_filter())
             .where(Job.id.not_in(dismissed))
             .order_by(tier, Job.first_seen_at.desc(), Job.id)
         )

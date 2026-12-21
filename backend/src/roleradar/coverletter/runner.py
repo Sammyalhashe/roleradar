@@ -51,7 +51,7 @@ async def start(
                 )
                 if in_flight or (letter.status == "ready" and not force):
                     return letter
-            row = await active_provider_row(session)
+            row = await active_provider_row(session, resume.user_id)
             if row is None:
                 raise NoProviderError("No active AI provider is configured")
             if letter is None:
@@ -73,8 +73,8 @@ async def _generate(letter_id: int) -> None:
         async with db.sessionmaker()() as session:
             letter = await session.get(CoverLetter, letter_id)
             job, resume = await session.get(Job, letter.job_id), await session.get(Resume, letter.resume_id)
-            comp_baseline = (await load_app_settings(session)).comp_baseline
-            row = await active_provider_row(session)
+            comp_baseline = (await load_app_settings(session, resume.user_id)).comp_baseline
+            row = await active_provider_row(session, resume.user_id)
             ranking = await session.scalar(
                 select(Ranking)
                 .where(Ranking.resume_id == resume.id, Ranking.job_id == job.id)

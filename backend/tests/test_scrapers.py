@@ -1,11 +1,17 @@
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
 import respx
 
-from roleradar.scrapers import CompanyRef, get_connector
+from roleradar.ai import tools
+from roleradar.config import get_settings
+from roleradar.scrapers import CompanyRef, generic, get_connector
 from roleradar.scrapers.generic import GenericConnector
 
 ATS = Path(__file__).parent / "fixtures" / "ats"
@@ -13,6 +19,18 @@ ATS = Path(__file__).parent / "fixtures" / "ats"
 
 def load(name: str) -> str:
     return (ATS / name).read_text()
+
+
+@pytest.fixture(autouse=True)
+def trust_example_hosts(monkeypatch):
+    real_guard = tools.ensure_public_url
+
+    async def guard(url, allowed=frozenset()):
+        if (urlsplit(url).hostname or "").endswith((".example.com", "builtin.com")):
+            return None
+        return await real_guard(url, allowed)
+
+    monkeypatch.setattr(tools, "ensure_public_url", guard)
 
 
 @pytest.fixture
@@ -207,6 +225,109 @@ async def test_generic_playwright_disabled(client):
 
     connector = GenericConnector(use_playwright=False, renderer=boom)
     assert await connector.fetch(client, ref("custom", None, "https://js.example.com/careers")) == []
+
+
+async def test_generic_refuses_private_careers_urls(client):
+    with pytest.raises(tools.BlockedURLError):
+        await GenericConnector(use_playwright=False).fetch(
+            client, ref("custom", None, "http://127.0.0.1:9/jobs")
+        )
+
+
+@respx.mock
+async def test_generic_refuses_redirects_to_private_hosts(client):
+    respx.get("https://careers.example.com/jobs").respond(
+        302, headers={"location": "http://169.254.169.254/"}
+    )
+    with pytest.raises(tools.BlockedURLError):
+        await GenericConnector(use_playwright=False).fetch(
+            client, ref("custom", None, "https://careers.example.com/jobs")
+        )
+
+
+class FakeRoute:
+    def __init__(self, url: str):
+        self.request = SimpleNamespace(url=url)
+        self.calls: list[tuple] = []
+        self.response = SimpleNamespace(status=200, headers={})
+
+    async def abort(self, error_code=None):
+        self.calls.append(("abort", error_code))
+
+    async def fetch(self, **kwargs):
+        self.calls.append(("fetch", kwargs))
+        return self.response
+
+    async def fulfill(self, **kwargs):
+        self.calls.append(("fulfill", kwargs))
+
+
+async def test_browser_requests_pass_the_ssrf_guard():
+    private = FakeRoute("http://10.0.0.1/admin")
+    await generic.guard_request(private, frozenset())
+    assert private.calls == [("abort", "blockedbyclient")]
+
+    public = FakeRoute("https://careers.example.com/jobs")
+    await generic.guard_request(public, frozenset())
+    assert public.calls == [
+        ("fetch", {"url": public.request.url, "max_redirects": 0}),
+        ("fulfill", {"response": public.response}),
+    ]
+
+
+@pytest.fixture
+def local_sites():
+    """Two local servers: the first is allow-listed and redirects /hop to the second, which is not."""
+    servers = []
+
+    def serve(routes: dict[str, tuple[int, dict[str, str], bytes]]) -> str:
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                status, headers, body = routes.get(self.path, (404, {}, b""))
+                self.send_response(status)
+                for name, value in {"content-type": "text/html", **headers}.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        return f"127.0.0.1:{server.server_address[1]}"
+
+    secret = serve({"/": (200, {}, b"<html><body>internal secret</body></html>")})
+    public = serve(
+        {
+            "/ok": (200, {}, b"<html><body>public page</body></html>"),
+            "/hop": (302, {"location": f"http://{secret}/"}, b""),
+        }
+    )
+    yield public
+    for server in servers:
+        server.shutdown()
+
+
+async def test_rendered_pages_cannot_follow_redirects_to_blocked_hosts(local_sites, monkeypatch):
+    pytest.importorskip("playwright")
+    monkeypatch.setenv("ROLERADAR_FETCH_ALLOWED_HOSTS", local_sites)
+    get_settings.cache_clear()
+    try:
+        try:
+            assert "public page" in await generic.render_page(f"http://{local_sites}/ok")
+        except Exception as e:  # noqa: BLE001 - no browser installed is not this test's concern
+            if "Executable doesn't exist" in str(e):
+                pytest.skip("Playwright browsers are not installed")
+            raise
+        try:
+            rendered = await generic.render_page(f"http://{local_sites}/hop")
+        except Exception:  # noqa: BLE001 - an aborted navigation is the expected outcome
+            rendered = ""
+        assert "internal secret" not in rendered
+    finally:
+        get_settings.cache_clear()
 
 
 def test_unknown_connector():

@@ -3,19 +3,79 @@ from dataclasses import replace
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import Depends, HTTPException, Response
+from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from roleradar import secrets_store
+from roleradar import auth, secrets_store
 from roleradar.ai.providers import LLMProvider, ProviderConfig, build_provider
+from roleradar.config import get_settings
 from roleradar.db import get_session
-from roleradar.models import AppSetting, Provider
-from roleradar.schemas import ApplicantProfile, AppSettingsOut, ProviderOut
+from roleradar.migrate import APP_SETTINGS_KEY
+from roleradar.models import OWNER_ID, AppSetting, Provider, Resume, User
+from roleradar.schemas import ApplicantProfile, AppSettingsOut, ProviderOut, SystemSettings, UserSettings
 
 Session = Annotated[AsyncSession, Depends(get_session)]
-APP_SETTINGS_KEY = "app"
-APPLICANT_PROFILE_KEY = "applicant_profile"
+
+
+async def current_actor(request: Request, session: Session) -> User | None:
+    """The calling user; None for the scheduler. A wrong bearer or a bad Access token is a 401."""
+    scheme, _, credential = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() == "bearer":
+        if auth.is_scheduler(credential):
+            return None
+        raise HTTPException(401, "Invalid bearer token")
+    try:
+        if not get_settings().access_enabled:
+            return await auth.owner(session)
+        assertion = request.headers.get(auth.ACCESS_HEADER)
+        if not assertion:
+            raise auth.AuthError("Missing Cloudflare Access token")
+        claims = await auth.access_claims(assertion)
+    except auth.AuthError as e:
+        raise HTTPException(401, str(e)) from e
+    email = claims.get("email")
+    if not isinstance(email, str) or "@" not in email:
+        raise HTTPException(401, "The Access token has no email")
+    name = claims.get("name")
+    return await auth.user_for_email(session, email, name if isinstance(name, str) else "")
+
+
+Actor = Annotated[User | None, Depends(current_actor)]
+
+
+async def current_user(actor: Actor) -> User:
+    if actor is None:
+        raise HTTPException(403, "The scheduler token cannot act as a user")
+    return actor
+
+
+CurrentUser = Annotated[User, Depends(current_user)]
+
+
+async def admin_user(user: CurrentUser) -> User:
+    if not user.is_admin:
+        raise HTTPException(403, "Admins only")
+    return user
+
+
+AdminUser = Annotated[User, Depends(admin_user)]
+
+
+async def admin_or_scheduler(actor: Actor) -> User | None:
+    if actor is not None and not actor.is_admin:
+        raise HTTPException(403, "Admins only")
+    return actor
+
+
+AdminOrScheduler = Annotated[User | None, Depends(admin_or_scheduler)]
+
+
+async def owned_resume(session: AsyncSession, user: User, resume_id: int) -> Resume:
+    resume = await session.get(Resume, resume_id)
+    if resume is None or resume.user_id != user.id:
+        raise HTTPException(404, "Resume not found")
+    return resume
 
 
 def attachment_response(content: bytes, name: str, media_type: str) -> Response:
@@ -24,12 +84,12 @@ def attachment_response(content: bytes, name: str, media_type: str) -> Response:
     return Response(content, media_type=media_type, headers={"Content-Disposition": disposition})
 
 
-async def load_app_settings(session: AsyncSession) -> AppSettingsOut:
+async def load_system_settings(session: AsyncSession) -> SystemSettings:
     row = await session.get(AppSetting, APP_SETTINGS_KEY)
-    return AppSettingsOut.model_validate(row.value) if row else AppSettingsOut()
+    return SystemSettings.model_validate(row.value) if row else SystemSettings()
 
 
-async def save_app_settings(session: AsyncSession, value: AppSettingsOut) -> None:
+async def save_system_settings(session: AsyncSession, value: SystemSettings) -> None:
     row = await session.get(AppSetting, APP_SETTINGS_KEY)
     if row is None:
         session.add(AppSetting(key=APP_SETTINGS_KEY, value=value.model_dump()))
@@ -38,17 +98,38 @@ async def save_app_settings(session: AsyncSession, value: AppSettingsOut) -> Non
     await session.commit()
 
 
-async def load_applicant_profile(session: AsyncSession) -> ApplicantProfile:
-    row = await session.get(AppSetting, APPLICANT_PROFILE_KEY)
-    return ApplicantProfile.model_validate(row.value) if row else ApplicantProfile()
+async def _user(session: AsyncSession, user_id: int) -> User:
+    user = await session.get(User, user_id)
+    if user is None:
+        raise LookupError(f"User {user_id} not found")
+    return user
 
 
-async def save_applicant_profile(session: AsyncSession, value: ApplicantProfile) -> None:
-    row = await session.get(AppSetting, APPLICANT_PROFILE_KEY)
-    if row is None:
-        session.add(AppSetting(key=APPLICANT_PROFILE_KEY, value=value.model_dump()))
-    else:
-        row.value = value.model_dump()
+async def load_user_settings(session: AsyncSession, user_id: int) -> UserSettings:
+    return UserSettings.model_validate((await _user(session, user_id)).settings or {})
+
+
+async def save_user_settings(session: AsyncSession, user_id: int, value: UserSettings) -> None:
+    (await _user(session, user_id)).settings = value.model_dump()
+    await session.commit()
+
+
+async def load_app_settings(session: AsyncSession, user_id: int = OWNER_ID) -> AppSettingsOut:
+    system, mine = await load_system_settings(session), await load_user_settings(session, user_id)
+    return AppSettingsOut(**system.model_dump(), **mine.model_dump())
+
+
+async def save_app_settings(session: AsyncSession, value: AppSettingsOut, user_id: int = OWNER_ID) -> None:
+    (await _user(session, user_id)).settings = UserSettings.model_validate(value.model_dump()).model_dump()
+    await save_system_settings(session, SystemSettings.model_validate(value.model_dump()))
+
+
+async def load_applicant_profile(session: AsyncSession, user_id: int) -> ApplicantProfile:
+    return ApplicantProfile.model_validate((await _user(session, user_id)).applicant_profile or {})
+
+
+async def save_applicant_profile(session: AsyncSession, user_id: int, value: ApplicantProfile) -> None:
+    (await _user(session, user_id)).applicant_profile = value.model_dump()
     await session.commit()
 
 
@@ -111,14 +192,15 @@ def provider_out(row: Provider) -> ProviderOut:
     )
 
 
-async def active_provider_row(session: AsyncSession) -> Provider | None:
-    return (await session.execute(select(Provider).where(Provider.is_active))).scalars().first()
+async def active_provider_row(session: AsyncSession, user_id: int) -> Provider | None:
+    query = select(Provider).where(Provider.is_active, Provider.user_id == user_id)
+    return (await session.execute(query)).scalars().first()
 
 
 async def require_active_provider(
-    session: AsyncSession, task: Task | None = None
+    session: AsyncSession, user_id: int, task: Task | None = None
 ) -> tuple[Provider, LLMProvider]:
-    row = await active_provider_row(session)
+    row = await active_provider_row(session, user_id)
     if row is None:
         raise HTTPException(409, "No active AI provider configured")
     provider = task_provider(row, task) if task else build_provider(provider_config(row))

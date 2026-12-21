@@ -9,7 +9,19 @@ from roleradar.ai.providers.base import AgentResult, LLMProvider, ProviderConfig
 from roleradar.ai.providers.common import ProviderHTTPError, check_response
 from roleradar.api.deps import save_app_settings
 from roleradar.config import get_settings
-from roleradar.models import AppSetting, Company, Job, JobStatus, Provider, Ranking, Resume, SyncRun
+from roleradar.models import (
+    OWNER_ID,
+    Company,
+    Job,
+    JobFilter,
+    JobStatus,
+    Provider,
+    Ranking,
+    Resume,
+    SyncRun,
+    User,
+    UserCompany,
+)
 from roleradar.schemas import AppSettingsOut, SyncRequest, SyncRunOut
 from roleradar.sync import orchestrator
 
@@ -83,10 +95,10 @@ async def add_company(
     name: str, category: str, ats_type: str = "greenhouse", priority: str | None = None
 ) -> Company:
     async with db.sessionmaker()() as s:
-        company = Company(
-            name=name, category=category, ats_type=ats_type, slug=name.lower(), priority=priority
-        )
+        company = Company(name=name, category=category, ats_type=ats_type, slug=name.lower())
         s.add(company)
+        await s.flush()
+        s.add(UserCompany(user_id=OWNER_ID, company_id=company.id, category=category, priority=priority))
         await s.commit()
         return company
 
@@ -181,20 +193,24 @@ async def test_tiers_run_high_normal_discovered_aggregator_low(engine):
 async def test_refilter_excludes_jobs_outside_target_locations(engine):
     london = await add_job("London Engineer", location="London, UK")
     nyc = await add_job("NYC Engineer")
-    settings = AppSettingsOut(prefilter_target_locations=["new york", "nyc"])
+    async with db.sessionmaker()() as s:
+        await save_app_settings(s, AppSettingsOut(prefilter_target_locations=["new york", "nyc"]))
 
-    await orchestrator._refilter(await _progress(), settings)
+    await orchestrator._refilter(await _progress())
 
     async with db.sessionmaker()() as s:
-        london_row, nyc_row = await s.get(Job, london.id), await s.get(Job, nyc.id)
-    assert not london_row.prefilter_passed
-    assert london_row.prefilter_reason == 'location "London, UK" is outside target locations'
-    assert nyc_row.prefilter_passed
-
-    await orchestrator._refilter(await _progress(), AppSettingsOut())
+        london_row = await s.get(JobFilter, (OWNER_ID, london.id))
+        nyc_row = await s.get(JobFilter, (OWNER_ID, nyc.id))
+    assert not london_row.passed
+    assert london_row.reason == 'location "London, UK" is outside target locations'
+    assert nyc_row.passed
 
     async with db.sessionmaker()() as s:
-        assert (await s.get(Job, london.id)).prefilter_passed
+        await save_app_settings(s, AppSettingsOut())
+    await orchestrator._refilter(await _progress())
+
+    async with db.sessionmaker()() as s:
+        assert (await s.get(JobFilter, (OWNER_ID, london.id))).passed
 
 
 async def test_jobs_without_description_are_never_sent_to_the_provider(engine):
@@ -539,15 +555,14 @@ async def test_discovery_runs_again_once_the_interval_has_passed(engine, monkeyp
     provider = MeteredProvider()
     stale = datetime.now(UTC) - timedelta(hours=25)
     async with db.sessionmaker()() as s:
-        s.add(AppSetting(key=orchestrator.DISCOVERY_LAST_RUN_KEY, value={"at": stale.isoformat()}))
+        (await s.get(User, OWNER_ID)).last_discovery_at = stale
         await s.commit()
     await run_sync(monkeypatch, provider, discover=True)
     assert provider.discoveries == 1
 
     recent = datetime.now(UTC) - timedelta(hours=3)
     async with db.sessionmaker()() as s:
-        row = await s.get(AppSetting, orchestrator.DISCOVERY_LAST_RUN_KEY)
-        row.value = {"at": recent.isoformat()}
+        (await s.get(User, OWNER_ID)).last_discovery_at = recent
         await s.commit()
     skipped = await run_sync(monkeypatch, provider, discover=True)
     assert provider.discoveries == 1
@@ -570,7 +585,7 @@ async def test_failed_discovery_does_not_start_the_interval(engine, monkeypatch)
     await run_sync(monkeypatch, provider, discover=True)
 
     async with db.sessionmaker()() as s:
-        assert await s.get(AppSetting, orchestrator.DISCOVERY_LAST_RUN_KEY) is None
+        assert (await s.get(User, OWNER_ID)).last_discovery_at is None
 
 
 async def test_sync_reports_ai_usage_as_stats_and_final_log_line(engine, monkeypatch):

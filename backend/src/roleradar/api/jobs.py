@@ -7,24 +7,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from roleradar import ranking
 from roleradar.api.deps import (
+    CurrentUser,
     Session,
     active_provider_row,
-    load_app_settings,
+    load_user_settings,
+    owned_resume,
     require_active_provider,
     task_model,
 )
-from roleradar.api.resumes import get_resume_or_404
 from roleradar.models import (
-    Company,
     Job,
+    JobFilter,
     JobStatus,
     JobStatusValue,
     Ranking,
     Resume,
+    User,
+    UserCompany,
     Verdict,
     WorkMode,
     utcnow,
 )
+from roleradar.ownership import filter_join, job_visible_to, visible_jobs
 from roleradar.schemas import (
     JobCompare,
     JobDetail,
@@ -58,12 +62,21 @@ def _pick_ranking(
 
 async def _rows_for_resume(
     session: AsyncSession, resume: Resume, job_ids: list[int] | None = None
-) -> list[tuple[Job, str | None, JobStatus | None, Ranking | None, bool]]:
-    active = await active_provider_row(session)
+) -> list[tuple[Job, str | None, JobFilter | None, JobStatus | None, Ranking | None, bool]]:
+    """The jobs the resume's owner can see, with their category, prefilter verdict, status and ranking."""
+    owner = await session.get(User, resume.user_id)
+    active = await active_provider_row(session, owner.id)
     provider, model = (active.type, task_model(active, "rank")) if active else (None, None)
-    resume_hash = ranking.profile_hash(resume, (await load_app_settings(session)).comp_baseline)
+    resume_hash = ranking.profile_hash(resume, (await load_user_settings(session, owner.id)).comp_baseline)
 
-    jq = select(Job, Company.category).outerjoin(Company, Job.company_id == Company.id)
+    jq = (
+        select(Job, UserCompany.category, JobFilter)
+        .outerjoin(
+            UserCompany, (UserCompany.company_id == Job.company_id) & (UserCompany.user_id == owner.id)
+        )
+        .outerjoin(*filter_join(owner.id))
+        .where(visible_jobs(owner))
+    )
     rq = select(Ranking).where(Ranking.resume_id == resume.id)
     sq = select(JobStatus).where(JobStatus.resume_id == resume.id)
     if job_ids is not None:
@@ -79,15 +92,20 @@ async def _rows_for_resume(
     statuses = {s.job_id: s for s in (await session.execute(sq)).scalars()}
 
     out = []
-    for job, category in (await session.execute(jq)).all():
+    for job, category, verdict in (await session.execute(jq)).all():
         chosen, stale = _pick_ranking(rankings.get(job.id, []), job, resume_hash, provider, model)
-        out.append((job, category, statuses.get(job.id), chosen, stale))
+        out.append((job, category, verdict, statuses.get(job.id), chosen, stale))
     return out
 
 
-def _to_row(job, category, state: JobStatus | None, rank, stale, detail: bool = False) -> JobRow:
+def _to_row(
+    job, category, verdict: JobFilter | None, state: JobStatus | None, rank, stale, detail: bool = False
+) -> JobRow:
     cls = JobDetail if detail else JobRow
     row = cls.model_validate(job, from_attributes=True)
+    row.prefilter_passed = verdict.passed if verdict else True
+    row.prefilter_reason = verdict.reason if verdict else None
+    row.prefilter_override = verdict.override if verdict else False
     row.company_category = category
     row.status = JobStatusValue(state.status) if state else JobStatusValue.unreviewed
     row.feedback = state.feedback if state else None
@@ -165,6 +183,7 @@ def filter_and_sort(
 @router.get("/resumes/{resume_id}/jobs", response_model=JobList)
 async def list_jobs_for_resume(
     session: Session,
+    user: CurrentUser,
     resume_id: int,
     sort: JobSort = "fit",
     status: list[JobStatusValue] = Query(default=[]),
@@ -179,7 +198,7 @@ async def list_jobs_for_resume(
     limit: int = Query(default=500, le=5000),
     offset: int = 0,
 ) -> JobList:
-    resume = await get_resume_or_404(session, resume_id)
+    resume = await owned_resume(session, user, resume_id)
     rows = [_to_row(*t) for t in await _rows_for_resume(session, resume)]
     in_pool = [r for r in rows if _passes_prefilter(r) and r.status != JobStatusValue.dismissed]
     rows = filter_and_sort(
@@ -212,8 +231,15 @@ async def _detail(session: AsyncSession, resume: Resume, job_id: int) -> JobDeta
 
 
 @router.get("/resumes/{resume_id}/jobs/{job_id}", response_model=JobDetail)
-async def get_job_for_resume(session: Session, resume_id: int, job_id: int) -> JobDetail:
-    return await _detail(session, await get_resume_or_404(session, resume_id), job_id)
+async def get_job_for_resume(session: Session, user: CurrentUser, resume_id: int, job_id: int) -> JobDetail:
+    return await _detail(session, await owned_resume(session, user, resume_id), job_id)
+
+
+async def _visible_job_or_404(session: AsyncSession, user: User, job_id: int) -> Job:
+    job = await job_visible_to(session, user, job_id)
+    if job is None:
+        raise HTTPException(404, "Job not found")
+    return job
 
 
 async def set_status(
@@ -228,10 +254,11 @@ async def set_status(
 
 
 @router.put("/resumes/{resume_id}/jobs/{job_id}/status", response_model=JobDetail)
-async def set_job_status(session: Session, resume_id: int, job_id: int, body: JobStatusUpdate) -> JobDetail:
-    resume = await get_resume_or_404(session, resume_id)
-    if await session.get(Job, job_id) is None:
-        raise HTTPException(404, "Job not found")
+async def set_job_status(
+    session: Session, user: CurrentUser, resume_id: int, job_id: int, body: JobStatusUpdate
+) -> JobDetail:
+    resume = await owned_resume(session, user, resume_id)
+    await _visible_job_or_404(session, user, job_id)
     await set_status(session, resume_id, job_id, body.status)
     return await _detail(session, resume, job_id)
 
@@ -252,23 +279,20 @@ async def set_feedback(
 
 @router.put("/resumes/{resume_id}/jobs/{job_id}/feedback", response_model=JobDetail)
 async def set_job_feedback(
-    session: Session, resume_id: int, job_id: int, body: JobFeedbackUpdate
+    session: Session, user: CurrentUser, resume_id: int, job_id: int, body: JobFeedbackUpdate
 ) -> JobDetail:
-    resume = await get_resume_or_404(session, resume_id)
-    if await session.get(Job, job_id) is None:
-        raise HTTPException(404, "Job not found")
+    resume = await owned_resume(session, user, resume_id)
+    await _visible_job_or_404(session, user, job_id)
     await set_feedback(session, resume_id, job_id, body.rating, body.comment)
     return await _detail(session, resume, job_id)
 
 
 @router.post("/resumes/{resume_id}/jobs/{job_id}/rescore", response_model=JobDetail)
-async def rescore_job(session: Session, resume_id: int, job_id: int) -> JobDetail:
-    resume = await get_resume_or_404(session, resume_id)
-    job = await session.get(Job, job_id)
-    if job is None:
-        raise HTTPException(404, "Job not found")
-    _, provider = await require_active_provider(session, "rank")
-    settings = await load_app_settings(session)
+async def rescore_job(session: Session, user: CurrentUser, resume_id: int, job_id: int) -> JobDetail:
+    resume = await owned_resume(session, user, resume_id)
+    job = await _visible_job_or_404(session, user, job_id)
+    _, provider = await require_active_provider(session, user.id, "rank")
+    settings = await load_user_settings(session, user.id)
     try:
         await ranking.rank_job(session, provider, resume, job, settings.comp_baseline, force=True)
     except ranking.RankingError as e:
@@ -277,8 +301,8 @@ async def rescore_job(session: Session, resume_id: int, job_id: int) -> JobDetai
 
 
 @router.get("/jobs/{job_id}/compare", response_model=JobCompare)
-async def compare_job(session: Session, job_id: int, a: int, b: int) -> JobCompare:
-    ra, rb = await get_resume_or_404(session, a), await get_resume_or_404(session, b)
+async def compare_job(session: Session, user: CurrentUser, job_id: int, a: int, b: int) -> JobCompare:
+    ra, rb = await owned_resume(session, user, a), await owned_resume(session, user, b)
     detail_a, detail_b = await _detail(session, ra, job_id), await _detail(session, rb, job_id)
     return JobCompare(
         job=detail_a,
@@ -288,9 +312,17 @@ async def compare_job(session: Session, job_id: int, a: int, b: int) -> JobCompa
 
 
 @router.put("/jobs/{job_id}/prefilter-override", status_code=204)
-async def override_prefilter(session: Session, job_id: int, body: PrefilterOverride) -> None:
-    job = await session.get(Job, job_id)
-    if job is None:
-        raise HTTPException(404, "Job not found")
-    job.prefilter_override = body.override
+async def override_prefilter(
+    session: Session, user: CurrentUser, job_id: int, body: PrefilterOverride
+) -> None:
+    await _visible_job_or_404(session, user, job_id)
+    await set_override(session, user.id, job_id, body.override)
+
+
+async def set_override(session: AsyncSession, user_id: int, job_id: int, override: bool) -> None:
+    verdict = await session.get(JobFilter, (user_id, job_id))
+    if verdict is None:
+        session.add(JobFilter(user_id=user_id, job_id=job_id, override=override))
+    else:
+        verdict.override = override
     await session.commit()

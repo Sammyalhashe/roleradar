@@ -16,14 +16,17 @@ from roleradar.ai.providers import LLMProvider, ProviderConfig
 from roleradar.config import get_settings
 from roleradar.coverletter import runner as cover_letter_runner
 from roleradar.models import (
+    OWNER_ID,
     Company,
     CoverLetter,
     Job,
+    JobFilter,
     JobStatus,
     Provider,
     Ranking,
     Resume,
     SyncRun,
+    UserCompany,
 )
 from roleradar.sync import orchestrator
 
@@ -132,6 +135,7 @@ async def seeded(engine):
         hrt = Company(name="HRT", category="Trading", ats_type="greenhouse", slug="hrt")
         s.add_all([quant, data, hrt])
         await s.flush()
+        s.add(UserCompany(user_id=OWNER_ID, company_id=hrt.id, category="Trading"))
         specs = [
             ("HRT", hrt.id, "Low-latency C++ Engineer", 92, "Strong Target", "NYC", 2, "remote"),
             ("HRT", hrt.id, "Python Platform Engineer", 71, "Worth Applying", "NYC", 40, "hybrid"),
@@ -398,9 +402,10 @@ async def test_add_job_from_a_json_ld_page_creates_a_manual_job_that_bypasses_th
     assert added["created"] is True
     async with db.sessionmaker()() as s:
         job = await s.get(Job, added["job_id"])
+        verdict = await s.get(JobFilter, (OWNER_ID, job.id))
     assert (job.source, job.title, job.company_name) == ("manual", "Sales Engineer", "Pagecorp")
-    assert job.prefilter_passed is False
-    assert job.prefilter_override is True
+    assert verdict.passed is False
+    assert verdict.override is True
     assert "Demo our platform" in job.description
 
 
@@ -430,8 +435,9 @@ async def test_add_job_with_manual_fields_needs_no_network(client, engine):
     )
     async with db.sessionmaker()() as s:
         job = await s.get(Job, added["job_id"])
+        verdict = await s.get(JobFilter, (OWNER_ID, job.id))
     assert (job.source, job.company_name, job.location) == ("manual", "Initech", "Remote")
-    assert job.prefilter_override is True
+    assert verdict.override is True
     again = await ok(
         client,
         "add_job",

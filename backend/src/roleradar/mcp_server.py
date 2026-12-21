@@ -1,4 +1,6 @@
-"""MCP tools over the running app. Mounted inside the FastAPI process because sync state lives in memory."""
+"""MCP tools over the running app. Mounted inside the FastAPI process because sync state lives in memory.
+
+The shared ROLERADAR_MCP_TOKEN acts as the owner: every tool sees and changes only the owner's data."""
 
 import asyncio
 import functools
@@ -28,15 +30,36 @@ from roleradar import db, ingest, ranking
 from roleradar.ai import tools
 from roleradar.ai.providers import build_provider
 from roleradar.api.companies import _out as company_rows
-from roleradar.api.companies import add_company
+from roleradar.api.companies import add_company, subscribe, subscriptions_query
 from roleradar.api.coverletter import get_letter, start_letter
 from roleradar.api.deps import active_provider_row, load_app_settings, provider_config, provider_out
-from roleradar.api.jobs import _detail, _rows_for_resume, _to_row, filter_and_sort, set_feedback, set_status
+from roleradar.api.jobs import (
+    _detail,
+    _rows_for_resume,
+    _to_row,
+    filter_and_sort,
+    set_feedback,
+    set_override,
+    set_status,
+)
 from roleradar.api.resumes import to_out as resume_out
 from roleradar.api.sync import latest_run
+from roleradar.auth import owner
 from roleradar.config import get_settings
 from roleradar.ingest.normalize import normalize
-from roleradar.models import Company, Job, JobStatusValue, Provider, Resume, SyncRun, Verdict, WorkMode
+from roleradar.models import (
+    OWNER_ID,
+    Company,
+    Job,
+    JobStatusValue,
+    Provider,
+    Resume,
+    SyncRun,
+    UserCompany,
+    Verdict,
+    WorkMode,
+)
+from roleradar.ownership import job_visible_to
 from roleradar.schemas import CompanyCreate, JobFeedback, JobRow, JobSort, SyncRequest
 from roleradar.scrapers.base import RawPosting
 from roleradar.scrapers.jsonld import extract_job_postings
@@ -142,8 +165,12 @@ def _describe(resumes: list[Resume]) -> str:
     return ", ".join(f"{r.label} ({r.id})" for r in resumes) or "none"
 
 
+def _owner_resumes():
+    return select(Resume).where(Resume.user_id == OWNER_ID).order_by(Resume.tab_order, Resume.id)
+
+
 async def _resume(session: AsyncSession, ref: int | str | None) -> Resume:
-    resumes = list((await session.scalars(select(Resume).order_by(Resume.tab_order, Resume.id))).all())
+    resumes = list((await session.scalars(_owner_resumes())).all())
     active = [r for r in resumes if r.active]
     if ref is None:
         if len(active) == 1:
@@ -163,15 +190,11 @@ async def _resume(session: AsyncSession, ref: int | str | None) -> Resume:
 async def _target_resumes(session: AsyncSession, ref: int | str | None) -> list[Resume]:
     if ref is not None:
         return [await _resume(session, ref)]
-    return list(
-        (
-            await session.scalars(select(Resume).where(Resume.active).order_by(Resume.tab_order, Resume.id))
-        ).all()
-    )
+    return list((await session.scalars(_owner_resumes().where(Resume.active))).all())
 
 
 async def _require_job(session: AsyncSession, job_id: int) -> Job:
-    job = await session.get(Job, job_id)
+    job = await job_visible_to(session, await owner(session), job_id)
     if job is None:
         raise ToolError("Job not found")
     return job
@@ -291,7 +314,7 @@ async def sync_log(lines: int = 50) -> str:
     return _json(
         {
             "run_id": run.id if run else None,
-            "run_log": list(run.log)[-count:] if run else [],
+            "run_log": orchestrator.visible_log(run.log, None)[-count:] if run else [],
             "recent_problems": list(RECENT_PROBLEMS)[-count:],
         }
     )
@@ -318,7 +341,7 @@ async def ranking_failures(run_id: int | None = None, limit: int = 50) -> str:
 async def list_resumes(include_inactive: bool = False) -> str:
     """Resumes with id, label, active flag, track tags, stale ranking count and source URL."""
     async with db.sessionmaker()() as session:
-        query = select(Resume).order_by(Resume.tab_order, Resume.id)
+        query = _owner_resumes()
         if not include_inactive:
             query = query.where(Resume.active)
         resumes = [await resume_out(session, r) for r in (await session.scalars(query)).all()]
@@ -343,7 +366,9 @@ async def list_resumes(include_inactive: bool = False) -> str:
 async def list_providers() -> str:
     """AI providers (API keys masked) and which one is active."""
     async with db.sessionmaker()() as session:
-        rows = (await session.scalars(select(Provider).order_by(Provider.id))).all()
+        rows = (
+            await session.scalars(select(Provider).where(Provider.user_id == OWNER_ID).order_by(Provider.id))
+        ).all()
     return _json(
         {
             "active": next((r.name for r in rows if r.is_active), None),
@@ -356,8 +381,8 @@ async def list_providers() -> str:
 async def list_watchlists() -> str:
     """Watchlist companies grouped by category, with job counts and board verification status."""
     async with db.sessionmaker()() as session:
-        companies = (await session.scalars(select(Company).order_by(Company.category, Company.name))).all()
-        rows = await company_rows(session, list(companies))
+        subscriptions = (await session.execute(subscriptions_query(OWNER_ID))).all()
+        rows = await company_rows(session, list(subscriptions))
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         grouped.setdefault(row.category, []).append(_company_summary(row))
@@ -534,13 +559,12 @@ async def add_job(
     It bypasses the prefilter. rank_now ranks it with the active AI provider, which spends credit."""
     posting = await _posting_for(url, title, company, description, location)
     async with db.sessionmaker()() as session:
-        settings = await load_app_settings(session)
-        stats = await ingest.upsert_postings(session, None, [posting], settings)
+        settings = await load_app_settings(session, OWNER_ID)
+        stats = await ingest.upsert_postings(session, None, [posting], discovered_for=OWNER_ID)
         job = await _stored_job(session, posting)
         if job is None:
             raise ToolError("The job could not be stored; see the server log.")
-        job.prefilter_override = True
-        await session.commit()
+        await set_override(session, OWNER_ID, job.id, True)
         out: dict[str, Any] = {
             "job_id": job.id,
             "created": stats.inserted > 0,
@@ -554,7 +578,7 @@ async def add_job(
 
 
 async def _rank_now(session: AsyncSession, job: Job, resume: int | str | None, comp_baseline: int) -> dict:
-    row = await active_provider_row(session)
+    row = await active_provider_row(session, OWNER_ID)
     if row is None:
         raise ToolError("No active AI provider is configured, so the job cannot be ranked.")
     provider = build_provider(provider_config(row))
@@ -587,7 +611,7 @@ async def get_cover_letter(job_id: int, resume: int | str | None = None) -> str:
     async with db.sessionmaker()() as session:
         target = await _resume(session, resume)
         await _require_job(session, job_id)
-        return _json(_letter_payload(await get_letter(session, target.id, job_id)))
+        return _json(_letter_payload(await get_letter(session, await owner(session), target.id, job_id)))
 
 
 @write_tool
@@ -600,15 +624,16 @@ async def generate_cover_letter(
     async with db.sessionmaker()() as session:
         resume_id = (await _resume(session, resume)).id
         await _require_job(session, job_id)
-        existing = await get_letter(session, resume_id, job_id)
+        me = await owner(session)
+        existing = await get_letter(session, me, resume_id, job_id)
         if existing is not None and existing.edited and not force:
             raise ToolError("The saved letter has hand edits; pass force=true to replace them.")
         with _api_errors():
-            await start_letter(session, resume_id, job_id, instructions, force=True)
+            await start_letter(session, me, resume_id, job_id, instructions, force=True)
         deadline = asyncio.get_running_loop().time() + COVER_LETTER_WAIT_SECONDS
         while True:
             await session.rollback()
-            letter = await get_letter(session, resume_id, job_id)
+            letter = await get_letter(session, me, resume_id, job_id)
             if letter.status != "pending" or asyncio.get_running_loop().time() >= deadline:
                 break
             await asyncio.sleep(COVER_LETTER_POLL_SECONDS)
@@ -630,7 +655,7 @@ async def add_to_watchlist(
     careers_url: str | None = None,
 ) -> str:
     """Add a company to the watchlist and verify its board right away. An existing company (same name or
-    board) is returned unchanged. Give ats_type and slug for greenhouse/ashby/lever, or a careers_url."""
+    board) is followed unchanged. Give ats_type and slug for greenhouse/ashby/lever, or a careers_url."""
     if ats_type is None:
         if slug or not careers_url:
             raise ToolError("Give ats_type with slug (greenhouse, ashby or lever), or a careers_url.")
@@ -642,17 +667,21 @@ async def add_to_watchlist(
                 select(Company).where(Company.ats_type == ats_type, Company.slug == slug)
             )
         created = existing is None
-        company = existing or await add_company(
-            session,
-            CompanyCreate(
+        if existing is None:
+            body = CompanyCreate(
                 name=name, category=category, ats_type=ats_type, slug=slug, careers_url=careers_url
-            ),
-        )
-        if created:
+            )
+            company, sub = await add_company(session, OWNER_ID, body)
             async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
                 await ingest.verify_companies(session, client, [company.id])
             await session.refresh(company)
-        [row] = await company_rows(session, [company])
+        else:
+            company = existing
+            sub = await session.get(UserCompany, (OWNER_ID, company.id))
+            if sub is None:
+                sub = await subscribe(session, OWNER_ID, company, category, None, True)
+                await session.commit()
+        [row] = await company_rows(session, [(company, sub)])
     return _json({"created": created, **_company_summary(row), "category": row.category})
 
 
@@ -669,7 +698,7 @@ async def start_sync(
         resume_ids = [(await _resume(session, resume)).id] if resume is not None else None
     request = SyncRequest(scrape=scrape, discover=discover, rank=rank, resume_ids=resume_ids)
     try:
-        run = await orchestrator.start(request, force=force)
+        run = await orchestrator.start(request, force=force, user_id=OWNER_ID)
     except orchestrator.SyncAlreadyRunning as e:
         async with db.sessionmaker()() as session:
             current = await latest_run(session)
@@ -729,4 +758,7 @@ def mount(app: FastAPI) -> None:
     )
     app.state.mcp_session_manager = mcp.session_manager
     endpoint: ASGIApp = BearerGuard(inner, settings.mcp_token) if settings.mcp_token else inner
+    if settings.access_enabled and not settings.mcp_token:
+        # Tools act as the owner, so behind Access every family member would otherwise get owner rights.
+        endpoint = Response("MCP is disabled: set ROLERADAR_MCP_TOKEN to enable it", status_code=503)
     app.router.routes.append(Route("/mcp", endpoint=endpoint))

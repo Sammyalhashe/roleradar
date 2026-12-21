@@ -280,8 +280,8 @@ def test_interview_prep_pack_shows_every_section(page: Page, api_app_url: str, m
             "api_key": API_KEY,
         },
     ).raise_for_status()
-    app_settings = api.get("/api/settings").json() | {"searxng_url": mock_world.url}
-    api.put("/api/settings", json=app_settings).raise_for_status()
+    system_settings = api.get("/api/admin/settings").json() | {"searxng_url": mock_world.url}
+    api.put("/api/admin/settings", json=system_settings).raise_for_status()
     api.post(
         "/api/resumes",
         files={"file": ("prep.txt", b"C++ kernel bypass engineer", "text/plain")},
@@ -325,8 +325,8 @@ def test_find_hiring_manager_lists_contacts_and_drafts_a_message(
             "api_key": API_KEY,
         },
     ).raise_for_status()
-    app_settings = api.get("/api/settings").json() | {"searxng_url": mock_world.url}
-    api.put("/api/settings", json=app_settings).raise_for_status()
+    system_settings = api.get("/api/admin/settings").json() | {"searxng_url": mock_world.url}
+    api.put("/api/admin/settings", json=system_settings).raise_for_status()
     api.post(
         "/api/resumes",
         files={"file": ("contacts.txt", b"C++ kernel bypass engineer", "text/plain")},

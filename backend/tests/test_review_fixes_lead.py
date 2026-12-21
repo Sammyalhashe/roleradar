@@ -237,7 +237,6 @@ async def test_stale_count_clears_after_rerank(client):
 async def test_upsert_survives_concurrent_writer(engine):
     from roleradar import ingest
     from roleradar.models import Company
-    from roleradar.schemas import AppSettingsOut
     from roleradar.scrapers.base import RawPosting
 
     async with db.sessionmaker()() as s:
@@ -260,7 +259,7 @@ async def test_upsert_survives_concurrent_writer(engine):
         for i in range(40)
     ]
     async with db.sessionmaker()() as s:
-        stats = await ingest.upsert_postings(s, await s.get(Company, company.id), postings, AppSettingsOut())
+        stats = await ingest.upsert_postings(s, await s.get(Company, company.id), postings)
     stop.set()
     await writer
     assert (stats.inserted, stats.errors) == (40, 0)

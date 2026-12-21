@@ -51,12 +51,13 @@ def _message(token: str, payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def send(session: AsyncSession, payload: dict[str, Any]) -> int:
-    """FCM to every native token; no-op without credentials. Returns how many accepted it."""
+async def send(session: AsyncSession, user_id: int, payload: dict[str, Any]) -> int:
+    """FCM to the user's native tokens; no-op without credentials. Returns how many accepted it."""
     credentials_file = get_settings().fcm_credentials_file
     if not credentials_file:
         return 0
-    tokens = list((await session.execute(select(NativePushToken))).scalars())
+    query = select(NativePushToken).where(NativePushToken.user_id == user_id)
+    tokens = list((await session.execute(query)).scalars())
     if not tokens:
         return 0
     try:

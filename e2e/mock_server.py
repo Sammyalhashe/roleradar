@@ -11,7 +11,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+import jwt
 import uvicorn
+from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
@@ -48,6 +50,8 @@ PREP_FOCUS_ACTION = "Ask about the comp band early"
 PREFERENCES_NOTE = "- Avoid pure sales-engineering roles"
 COVER_LETTER_TEXT = "Dear Mock HFT,\n\nI have built kernel bypass gateways.\n\nSincerely,\nAlex Trader"
 APPLY_KIT_ESSAY = "I want to build fast gateways at Mock HFT."
+ACCESS_AUD = "e2e-access-aud"
+ACCESS_SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 APPLY_KIT_GENDER_OPTIONS = (("8001", "Male"), ("8002", "Female"), ("8003", "Decline To Self Identify"))
 LEETCODE_LIQUIDSLR_CSV = (
     "Difficulty,Title,Frequency,Acceptance Rate,Link,Topics\n"
@@ -476,6 +480,12 @@ def _make_pdf(lines: list[str]) -> bytes:
     return buf.getvalue()
 
 
+def access_token(issuer: str, email: str) -> str:
+    """A Cloudflare Access assertion signed by the key the mock serves at /cdn-cgi/access/certs."""
+    claims = {"email": email, "aud": ACCESS_AUD, "iss": issuer, "exp": int(time.time()) + 3600}
+    return jwt.encode(claims, ACCESS_SIGNING_KEY, algorithm="RS256", headers={"kid": "e2e"})
+
+
 def build_app(world: MockWorld) -> Starlette:
     def board_route(expected_slugs: set[str], render):
         async def handler(request: Request) -> JSONResponse:
@@ -530,6 +540,10 @@ def build_app(world: MockWorld) -> Starlette:
             return Response(status_code=404)
         return Response(_make_pdf(lines), media_type="application/pdf")
 
+    async def access_certs(request: Request) -> JSONResponse:
+        public = jwt.algorithms.RSAAlgorithm.to_jwk(ACCESS_SIGNING_KEY.public_key(), as_dict=True)
+        return JSONResponse({"keys": [{**public, "kid": "e2e", "alg": "RS256", "use": "sig"}]})
+
     def leetcode_route(folder: str, body: str):
         async def handler(request: Request) -> Response:
             if request.path_params["folder"] != folder:
@@ -548,6 +562,7 @@ def build_app(world: MockWorld) -> Starlette:
                 "/leetcode/snehasishroy/{folder}/all.csv",
                 leetcode_route(PREP_COMPANY_SLUG, LEETCODE_SNEHASISHROY_CSV),
             ),
+            Route("/cdn-cgi/access/certs", access_certs),
             Route("/cv/", resume_page),
             Route("/cv/{name}", resume_pdf),
             Route("/v1/boards/{slug}/jobs", board_route({GREENHOUSE_SLUG}, _greenhouse_body)),

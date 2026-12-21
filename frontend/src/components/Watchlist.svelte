@@ -10,7 +10,11 @@
 
   const client = useQueryClient()
   const companies = createQuery(() => ({ queryKey: queryKeys.companies, queryFn: api.companies }))
-  const refresh = () => client.invalidateQueries({ queryKey: queryKeys.companies })
+  const refresh = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: queryKeys.companies }),
+      client.invalidateQueries({ queryKey: queryKeys.status }),
+    ])
 
   const grouped = $derived(groupBy(companies.data ?? [], (company) => company.category))
 
@@ -64,6 +68,10 @@
   }))
   const remove = createMutation(() => ({
     mutationFn: (company: CompanyOut) => api.deleteCompany(company.id),
+    onSuccess: refresh,
+  }))
+  const addStarter = createMutation(() => ({
+    mutationFn: () => api.addStarterWatchlist(),
     onSuccess: refresh,
   }))
   const verifyAll = createMutation(() => ({
@@ -126,6 +134,16 @@
 
     {#if companies.isError}
       <p class="text-red-500" role="alert">{companies.error.message}</p>
+    {/if}
+
+    {#if companies.data?.length === 0 && !draft}
+      <div class="rounded border border-dashed border-zinc-300 p-4 text-center dark:border-zinc-700" data-testid="watchlist-empty">
+        <p class="mb-2 text-zinc-500">You are not following any companies yet. Add your own, or start from the starter list.</p>
+        <button class="btn-primary" data-testid="starter-watchlist-btn" disabled={addStarter.isPending} onclick={() => addStarter.mutate()}>
+          {addStarter.isPending ? 'Adding…' : 'Add the starter watchlist'}
+        </button>
+        {#if addStarter.error}<p class="mt-2 text-red-500" role="alert">{addStarter.error.message}</p>{/if}
+      </div>
     {/if}
 
     {#each grouped as [category, members] (category)}

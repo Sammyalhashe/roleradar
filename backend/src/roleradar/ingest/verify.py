@@ -2,10 +2,10 @@ import asyncio
 from collections import Counter
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from roleradar.models import Company, VerifyStatus, utcnow
+from roleradar.models import Company, UserCompany, VerifyStatus, utcnow
 from roleradar.scrapers import get_connector
 from roleradar.scrapers.base import CompanyRef
 from roleradar.scrapers.generic import GenericConnector
@@ -40,9 +40,11 @@ async def _check(client: httpx.AsyncClient, company: Company) -> tuple[str, str]
 async def verify_companies(
     session: AsyncSession, client: httpx.AsyncClient, company_ids: list[int] | None = None
 ) -> dict[str, int]:
-    query = select(Company).where(Company.enabled.is_(True))
-    if company_ids is not None:
-        query = query.where(Company.id.in_(company_ids))
+    if company_ids is None:
+        followed = exists().where(UserCompany.company_id == Company.id, UserCompany.enabled)
+        query = select(Company).where(followed)
+    else:
+        query = select(Company).where(Company.id.in_(company_ids))
     companies = list((await session.scalars(query)).all())
 
     semaphore = asyncio.Semaphore(CONCURRENCY)

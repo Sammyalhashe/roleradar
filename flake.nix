@@ -51,6 +51,7 @@
               playwright
               opentelemetry-api
               pywebpush
+              pyjwt
               google-auth
               mcp
               python-docx

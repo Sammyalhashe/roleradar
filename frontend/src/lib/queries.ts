@@ -5,7 +5,9 @@ import { syncRefetchInterval } from './syncPolling'
 
 export const queryKeys = {
   status: ['status'] as const,
+  me: ['me'] as const,
   settings: ['settings'] as const,
+  systemSettings: ['system-settings'] as const,
   applicantProfile: ['applicant-profile'] as const,
   resumes: ['resumes'] as const,
   resumeDefaults: ['resume-defaults'] as const,
@@ -25,6 +27,10 @@ export const queryKeys = {
 
 export function useStatus() {
   return createQuery(() => ({ queryKey: queryKeys.status, queryFn: api.status }))
+}
+
+export function useMe() {
+  return createQuery(() => ({ queryKey: queryKeys.me, queryFn: api.me, staleTime: Infinity }))
 }
 
 export function useResumes() {

@@ -2,7 +2,9 @@ import type { components } from './schema'
 
 type S = components['schemas']
 
-export type AppSettings = S['AppSettingsOut']
+export type UserSettings = S['UserSettings']
+export type SystemSettings = S['SystemSettings']
+export type Me = S['MeOut']
 export type ApplicantProfile = S['ApplicantProfile']
 export type ApplyAnswer = S['ApplyAnswer']
 export type ApplyKitOut = S['ApplyKitOut']
@@ -39,6 +41,7 @@ export type ResumeDefaults = S['ResumeDefaults']
 export type ResumeFromUrl = S['ResumeFromUrl']
 export type ResumeOut = S['ResumeOut']
 export type ResumeUpdate = S['ResumeUpdate']
+export type StarterWatchlistOut = S['StarterWatchlistOut']
 export type SyncRequest = S['SyncRequest']
 export type SyncRun = S['SyncRunOut']
 export type Verdict = S['Verdict']

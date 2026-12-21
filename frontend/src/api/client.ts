@@ -1,5 +1,4 @@
 import type {
-  AppSettings,
   ApplicantProfile,
   ApplyKitOut,
   AppStatus,
@@ -17,6 +16,7 @@ import type {
   JobRating,
   JobSort,
   JobStatus,
+  Me,
   PrepOut,
   ProviderCreate,
   ProviderOut,
@@ -30,8 +30,11 @@ import type {
   ResumeFromUrl,
   ResumeOut,
   ResumeUpdate,
+  StarterWatchlistOut,
   SyncRequest,
   SyncRun,
+  SystemSettings,
+  UserSettings,
   WorkMode,
 } from './types'
 
@@ -141,8 +144,13 @@ const jobPath = (resumeId: number, jobId: number) => `/api/resumes/${resumeId}/j
 export const api = {
   status: () => request<AppStatus>('GET', '/api/status'),
 
-  settings: () => request<AppSettings>('GET', '/api/settings'),
-  saveSettings: (settings: AppSettings) => request<AppSettings>('PUT', '/api/settings', { json: settings }),
+  me: () => request<Me>('GET', '/api/me'),
+
+  settings: () => request<UserSettings>('GET', '/api/settings'),
+  saveSettings: (settings: UserSettings) => request<UserSettings>('PUT', '/api/settings', { json: settings }),
+  systemSettings: () => request<SystemSettings>('GET', '/api/admin/settings'),
+  saveSystemSettings: (settings: SystemSettings) =>
+    request<SystemSettings>('PUT', '/api/admin/settings', { json: settings }),
 
   applicantProfile: () => request<ApplicantProfile>('GET', '/api/applicant-profile'),
   saveApplicantProfile: (profile: ApplicantProfile) =>
@@ -217,6 +225,7 @@ export const api = {
   updateCompany: (id: number, patch: CompanyUpdate) =>
     request<CompanyOut>('PATCH', `/api/companies/${id}`, { json: patch }),
   deleteCompany: (id: number) => request<void>('DELETE', `/api/companies/${id}`),
+  addStarterWatchlist: () => request<StarterWatchlistOut>('POST', '/api/companies/starter'),
   verifyCompanies: (ids: number[] | null = null) =>
     request<Record<string, number>>('POST', '/api/companies/verify', { json: ids }),
 

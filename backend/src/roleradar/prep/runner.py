@@ -45,9 +45,9 @@ async def start(job_id: int, resume_id: int, force: bool = False) -> InterviewPr
     """Start (or return the in-flight) generation; a ready pack is only rebuilt when forced."""
     async with _start_lock:
         async with db.sessionmaker()() as session:
-            job = await session.get(Job, job_id)
-            if job is None:
-                raise LookupError("Job not found")
+            job, resume = await session.get(Job, job_id), await session.get(Resume, resume_id)
+            if job is None or resume is None:
+                raise LookupError("Resume or job not found")
             prep = await session.scalar(select(InterviewPrep).where(InterviewPrep.job_id == job_id))
             if prep is not None:
                 in_flight = prep.status == "pending" and utcnow() - _aware(prep.updated_at) < PENDING_TIMEOUT
@@ -56,10 +56,14 @@ async def start(job_id: int, resume_id: int, force: bool = False) -> InterviewPr
             else:
                 prep = InterviewPrep(job_id=job_id)
                 session.add(prep)
-            row = await active_provider_row(session)
+            row = await active_provider_row(session, resume.user_id)
             _reset(prep, job, row.type if row else None, row.model if row else None)
             await session.flush()
-            await session.execute(delete(InterviewPrepFocus).where(InterviewPrepFocus.prep_id == prep.id))
+            await session.execute(
+                delete(InterviewPrepFocus).where(
+                    InterviewPrepFocus.prep_id == prep.id, InterviewPrepFocus.resume_id == resume_id
+                )
+            )
             await session.commit()
         task = asyncio.create_task(_generate(prep.id, job_id, resume_id))
         _tasks.add(task)
@@ -70,9 +74,9 @@ async def start(job_id: int, resume_id: int, force: bool = False) -> InterviewPr
 async def _generate(prep_id: int, job_id: int, resume_id: int) -> None:
     try:
         async with db.sessionmaker()() as session:
-            job = await session.get(Job, job_id)
-            app_settings = await load_app_settings(session)
-            row = await active_provider_row(session)
+            job, resume = await session.get(Job, job_id), await session.get(Resume, resume_id)
+            app_settings = await load_app_settings(session, resume.user_id)
+            row = await active_provider_row(session, resume.user_id)
         provider = build_provider(provider_config(row)) if row else None
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
             pack = await build_pack(job, provider, row, app_settings, client)
@@ -114,10 +118,10 @@ async def build_focus_for(prep_id: int, resume_id: int) -> InterviewPrepFocus:
         if prep.status != "ready":
             raise FocusUnavailableError("Prepare the interview pack first")
         job = await session.get(Job, prep.job_id)
-        row = await active_provider_row(session)
+        row = await active_provider_row(session, resume.user_id)
         if row is None:
             raise FocusUnavailableError("No active AI provider configured")
-        resume_hash = profile_hash(resume, (await load_app_settings(session)).comp_baseline)
+        resume_hash = profile_hash(resume, (await load_app_settings(session, resume.user_id)).comp_baseline)
         ranking = await session.scalar(
             select(Ranking)
             .where(Ranking.resume_id == resume_id, Ranking.job_id == job.id)

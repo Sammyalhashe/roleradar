@@ -10,9 +10,16 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 
 from roleradar.ai.tools import BlockedURLError, FetchError, FetchTooLargeError
-from roleradar.api.deps import Session, load_app_settings, require_active_provider
+from roleradar.api.deps import (
+    CurrentUser,
+    Session,
+    load_user_settings,
+    owned_resume,
+    require_active_provider,
+)
 from roleradar.config import get_settings
-from roleradar.models import Job, JobStatus, JobStatusValue, Ranking, Resume
+from roleradar.models import Job, JobStatus, JobStatusValue, Ranking, Resume, User
+from roleradar.ownership import filter_join, passes_filter
 from roleradar.ranking import preferences, profile_hash
 from roleradar.resumes import SAMPLE_TYPES, SUPPORTED_TYPES, content_hash, extract_text, remote
 from roleradar.schemas import ResumeDefaults, ResumeFromUrl, ResumeOut, ResumeReorder, ResumeUpdate
@@ -66,7 +73,7 @@ def _store_file(filename: str, data: bytes) -> str:
 
 
 async def to_out(session: Session, resume: Resume) -> ResumeOut:
-    current = profile_hash(resume, (await load_app_settings(session)).comp_baseline)
+    current = profile_hash(resume, (await load_user_settings(session, resume.user_id)).comp_baseline)
     fresh_jobs = select(Ranking.job_id).where(Ranking.resume_id == resume.id, Ranking.resume_hash == current)
     dismissed = select(JobStatus.job_id).where(
         JobStatus.resume_id == resume.id, JobStatus.status == JobStatusValue.dismissed
@@ -74,10 +81,11 @@ async def to_out(session: Session, resume: Resume) -> ResumeOut:
     stale = await session.scalar(
         select(func.count(func.distinct(Ranking.job_id)))
         .join(Job, Job.id == Ranking.job_id)
+        .outerjoin(*filter_join(resume.user_id))
         .where(
             Ranking.resume_id == resume.id,
             Ranking.job_id.not_in(fresh_jobs),
-            Job.prefilter_passed | Job.prefilter_override,
+            passes_filter(),
             Ranking.job_id.not_in(dismissed),
         )
     )
@@ -90,21 +98,16 @@ async def to_out(session: Session, resume: Resume) -> ResumeOut:
     return out
 
 
-async def get_resume_or_404(session: Session, resume_id: int) -> Resume:
-    resume = await session.get(Resume, resume_id)
-    if resume is None:
-        raise HTTPException(404, "Resume not found")
-    return resume
-
-
 @router.get("/defaults", response_model=ResumeDefaults)
-async def defaults() -> ResumeDefaults:
+async def defaults(_: CurrentUser) -> ResumeDefaults:
     return ResumeDefaults()
 
 
 @router.get("", response_model=list[ResumeOut])
-async def list_resumes(session: Session, include_inactive: bool = False) -> list[ResumeOut]:
-    q = select(Resume).order_by(Resume.tab_order, Resume.id)
+async def list_resumes(
+    session: Session, user: CurrentUser, include_inactive: bool = False
+) -> list[ResumeOut]:
+    q = select(Resume).where(Resume.user_id == user.id).order_by(Resume.tab_order, Resume.id)
     if not include_inactive:
         q = q.where(Resume.active)
     return [await to_out(session, r) for r in (await session.execute(q)).scalars()]
@@ -113,14 +116,16 @@ async def list_resumes(session: Session, include_inactive: bool = False) -> list
 @router.post("", response_model=ResumeOut, status_code=201)
 async def upload_resume(
     session: Session,
+    user: CurrentUser,
     file: UploadFile,
     label: str = Form(...),
     track_tags: str | None = Form(None),
     standing_context: str | None = Form(None),
 ) -> ResumeOut:
     filename, data, text = await _read_upload(file)
-    max_order = await session.scalar(select(func.max(Resume.tab_order))) or 0
+    max_order = await _max_tab_order(session, user)
     resume = Resume(
+        user_id=user.id,
         label=label.strip(),
         filename=filename,
         file_type=Path(filename).suffix.lower().lstrip("."),
@@ -138,22 +143,26 @@ async def upload_resume(
     return await to_out(session, resume)
 
 
+async def _max_tab_order(session: Session, user: User) -> int:
+    return await session.scalar(select(func.max(Resume.tab_order)).where(Resume.user_id == user.id)) or 0
+
+
 @router.get("/{resume_id}", response_model=ResumeOut)
-async def get_resume(session: Session, resume_id: int) -> ResumeOut:
-    return await to_out(session, await get_resume_or_404(session, resume_id))
+async def get_resume(session: Session, user: CurrentUser, resume_id: int) -> ResumeOut:
+    return await to_out(session, await owned_resume(session, user, resume_id))
 
 
 @router.get("/{resume_id}/file")
-async def download_resume_file(session: Session, resume_id: int) -> FileResponse:
-    resume = await get_resume_or_404(session, resume_id)
+async def download_resume_file(session: Session, user: CurrentUser, resume_id: int) -> FileResponse:
+    resume = await owned_resume(session, user, resume_id)
     if not await asyncio.to_thread(Path(resume.file_path).is_file):
         raise HTTPException(404, "Resume file is missing")
     return FileResponse(resume.file_path, filename=resume.filename)
 
 
 @router.patch("/{resume_id}", response_model=ResumeOut)
-async def update_resume(session: Session, resume_id: int, body: ResumeUpdate) -> ResumeOut:
-    resume = await get_resume_or_404(session, resume_id)
+async def update_resume(session: Session, user: CurrentUser, resume_id: int, body: ResumeUpdate) -> ResumeOut:
+    resume = await owned_resume(session, user, resume_id)
     changes = body.model_dump(exclude_unset=True)
     if "cover_letter_sample" in changes:
         resume.cover_letter_sample = (changes.pop("cover_letter_sample") or "").strip() or None
@@ -165,9 +174,9 @@ async def update_resume(session: Session, resume_id: int, body: ResumeUpdate) ->
 
 
 @router.post("/{resume_id}/preferences/refresh", response_model=ResumeOut)
-async def refresh_learned_preferences(session: Session, resume_id: int) -> ResumeOut:
-    resume = await get_resume_or_404(session, resume_id)
-    _, provider = await require_active_provider(session)
+async def refresh_learned_preferences(session: Session, user: CurrentUser, resume_id: int) -> ResumeOut:
+    resume = await owned_resume(session, user, resume_id)
+    _, provider = await require_active_provider(session, user.id)
     try:
         await preferences.refresh_preferences(session, provider, resume)
     except preferences.PreferencesError as e:
@@ -187,8 +196,10 @@ def _apply_document(resume: Resume, filename: str, data: bytes, text: str) -> Pa
 
 
 @router.put("/{resume_id}/file", response_model=ResumeOut)
-async def replace_resume_file(session: Session, resume_id: int, file: UploadFile) -> ResumeOut:
-    resume = await get_resume_or_404(session, resume_id)
+async def replace_resume_file(
+    session: Session, user: CurrentUser, resume_id: int, file: UploadFile
+) -> ResumeOut:
+    resume = await owned_resume(session, user, resume_id)
     filename, data, text = await _read_upload(file)
     old_path = _apply_document(resume, filename, data, text)
     await session.commit()
@@ -197,8 +208,10 @@ async def replace_resume_file(session: Session, resume_id: int, file: UploadFile
 
 
 @router.put("/{resume_id}/cover-letter-sample", response_model=ResumeOut)
-async def upload_cover_letter_sample(session: Session, resume_id: int, file: UploadFile) -> ResumeOut:
-    resume = await get_resume_or_404(session, resume_id)
+async def upload_cover_letter_sample(
+    session: Session, user: CurrentUser, resume_id: int, file: UploadFile
+) -> ResumeOut:
+    resume = await owned_resume(session, user, resume_id)
     filename, _, text = await _read_upload(file, "cover letter")
     resume.cover_letter_sample, resume.cover_letter_sample_filename = text, filename
     await session.commit()
@@ -206,8 +219,8 @@ async def upload_cover_letter_sample(session: Session, resume_id: int, file: Upl
 
 
 @router.delete("/{resume_id}/cover-letter-sample", response_model=ResumeOut)
-async def clear_cover_letter_sample(session: Session, resume_id: int) -> ResumeOut:
-    resume = await get_resume_or_404(session, resume_id)
+async def clear_cover_letter_sample(session: Session, user: CurrentUser, resume_id: int) -> ResumeOut:
+    resume = await owned_resume(session, user, resume_id)
     resume.cover_letter_sample, resume.cover_letter_sample_filename = None, None
     await session.commit()
     return await to_out(session, resume)
@@ -241,17 +254,21 @@ async def refresh_from_source(session, client: httpx.AsyncClient, resume: Resume
 
 
 @router.post("/from-url", response_model=list[ResumeOut], status_code=201)
-async def import_resume_url(session: Session, body: ResumeFromUrl) -> list[ResumeOut]:
+async def import_resume_url(session: Session, user: CurrentUser, body: ResumeFromUrl) -> list[ResumeOut]:
     with _remote_errors():
         async with httpx.AsyncClient(timeout=30) as client:
             docs = await remote.discover(client, str(body.url))
     known = set(
-        (await session.scalars(select(Resume.source_url).where(Resume.source_url.is_not(None)))).all()
+        (
+            await session.scalars(
+                select(Resume.source_url).where(Resume.source_url.is_not(None), Resume.user_id == user.id)
+            )
+        ).all()
     )
     new_docs = [doc for doc in docs if doc.url not in known]
     if not new_docs:
         raise HTTPException(409, "Every resume at that URL is already imported")
-    order = await session.scalar(select(func.max(Resume.tab_order))) or 0
+    order = await _max_tab_order(session, user)
     context = (
         body.standing_context
         if body.standing_context is not None
@@ -262,6 +279,7 @@ async def import_resume_url(session: Session, body: ResumeFromUrl) -> list[Resum
         label = body.label.strip() if len(docs) == 1 else f"{body.label.strip()} · {Path(doc.filename).stem}"
         order += 1
         resume = Resume(
+            user_id=user.id,
             label=label[:120],
             filename=doc.filename,
             file_type=Path(doc.filename).suffix.lower().lstrip("."),
@@ -280,8 +298,8 @@ async def import_resume_url(session: Session, body: ResumeFromUrl) -> list[Resum
 
 
 @router.post("/{resume_id}/refresh", response_model=ResumeOut)
-async def refresh_resume(session: Session, resume_id: int) -> ResumeOut:
-    resume = await get_resume_or_404(session, resume_id)
+async def refresh_resume(session: Session, user: CurrentUser, resume_id: int) -> ResumeOut:
+    resume = await owned_resume(session, user, resume_id)
     if not resume.source_url:
         raise HTTPException(400, "This resume was uploaded as a file, not imported from a URL")
     with _remote_errors():
@@ -291,17 +309,17 @@ async def refresh_resume(session: Session, resume_id: int) -> ResumeOut:
 
 
 @router.post("/reorder", response_model=list[ResumeOut])
-async def reorder_resumes(session: Session, body: ResumeReorder) -> list[ResumeOut]:
+async def reorder_resumes(session: Session, user: CurrentUser, body: ResumeReorder) -> list[ResumeOut]:
     for order, rid in enumerate(body.resume_ids):
-        resume = await get_resume_or_404(session, rid)
+        resume = await owned_resume(session, user, rid)
         resume.tab_order = order
     await session.commit()
-    return await list_resumes(session)
+    return await list_resumes(session, user)
 
 
 @router.delete("/{resume_id}", status_code=204)
-async def delete_resume(session: Session, resume_id: int) -> None:
-    resume = await get_resume_or_404(session, resume_id)
+async def delete_resume(session: Session, user: CurrentUser, resume_id: int) -> None:
+    resume = await owned_resume(session, user, resume_id)
     await asyncio.to_thread(Path(resume.file_path).unlink, missing_ok=True)
     await session.delete(resume)
     await session.commit()

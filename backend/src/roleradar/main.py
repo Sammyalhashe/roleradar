@@ -7,7 +7,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from roleradar import db, mcp_server, secrets_store
+from roleradar import auth, db, mcp_server, secrets_store
 from roleradar.api import (
     applykit,
     companies,
@@ -50,6 +50,8 @@ async def lifespan(app: FastAPI):
     use_system_trust_store()
     db.init_engine()
     await db.create_all()
+    async with db.sessionmaker()() as session:
+        await auth.require_access_for_multiple_users(session)
     secrets_store.warn_if_plaintext()
     await orchestrator.recover_interrupted()
     await prep_runner.recover_interrupted()

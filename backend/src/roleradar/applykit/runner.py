@@ -68,10 +68,10 @@ async def _generate(kit_id: int, force: bool) -> None:
             kit = await session.get(ApplyKit, kit_id)
             job, resume = await session.get(Job, kit.job_id), await session.get(Resume, kit.resume_id)
             company = await session.get(Company, job.company_id) if job.company_id else None
-            profile = await load_applicant_profile(session)
-            app_settings = await load_app_settings(session)
+            profile = await load_applicant_profile(session, resume.user_id)
+            app_settings = await load_app_settings(session, resume.user_id)
             comp_baseline = app_settings.comp_baseline
-            row = await active_provider_row(session)
+            row = await active_provider_row(session, resume.user_id)
             ranking = await session.scalar(
                 select(Ranking)
                 .where(Ranking.resume_id == resume.id, Ranking.job_id == job.id)

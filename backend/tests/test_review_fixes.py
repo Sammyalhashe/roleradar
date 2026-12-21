@@ -23,8 +23,6 @@ from roleradar.models import Company, Job, Resume
 from roleradar.schemas import AppSettingsOut
 from roleradar.scrapers.base import RawPosting
 
-NO_PREFILTER = AppSettingsOut(prefilter_enabled=False)
-
 
 def posting(url: str, title: str, description: str = "d") -> RawPosting:
     return RawPosting(
@@ -47,7 +45,7 @@ async def acme(db_session):
 
 async def ingest(session, batch):
     company = await session.scalar(select(Company))
-    return await upsert_postings(session, company, batch, NO_PREFILTER)
+    return await upsert_postings(session, company, batch)
 
 
 async def jobs_by_url(session) -> dict[str, Job]:
@@ -75,14 +73,14 @@ async def test_retitle_colliding_with_another_row_does_not_roll_back_batch(db_se
 
 
 async def test_one_failing_posting_does_not_sink_the_batch(db_session, acme, monkeypatch):
-    real_prefilter = upsert_mod.apply_prefilter
+    real_evaluate = upsert_mod.evaluate_for_viewers
 
-    def flaky(job, settings):
+    async def flaky(session, job, cache, subject=None):
         if job.title == "Boom":
             raise RuntimeError("boom")
-        return real_prefilter(job, settings)
+        return await real_evaluate(session, job, cache, subject)
 
-    monkeypatch.setattr(upsert_mod, "apply_prefilter", flaky)
+    monkeypatch.setattr(upsert_mod, "evaluate_for_viewers", flaky)
     stats = await ingest(
         db_session,
         [posting("https://x/1", "Good"), posting("https://x/2", "Boom"), posting("https://x/3", "Fine")],

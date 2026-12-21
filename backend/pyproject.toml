@@ -24,6 +24,7 @@ dependencies = [
   "fpdf2>=2.8",
   "reportlab>=4.2",
   "google-auth>=2.63.7",
+  "pyjwt[crypto]>=2.10",
 ]
 
 [dependency-groups]

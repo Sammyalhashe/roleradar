@@ -37,8 +37,8 @@
 
 <TopBar {resumes} aiConfigured={status.data?.ai_configured ?? false} />
 
-{#if status.data && !status.data.ai_configured}
-  <OnboardingBanner />
+{#if status.data}
+  <OnboardingBanner status={status.data} />
 {/if}
 
 <main class="px-3 py-3">

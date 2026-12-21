@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     allowed_hosts: str = "*"
     # When set, /mcp requires "Authorization: Bearer <token>".
     mcp_token: str | None = None
+    # Cloudflare Access: a team name ("salh") or an issuer URL, plus the app's AUD tag. Unset means
+    # single-user mode, where every request is the owner.
+    access_team_domain: str | None = None
+    access_aud: str | None = None
+    admin_emails: str = ""
     # host:port pairs resume URLs may fetch even though they resolve to private addresses
     fetch_allowed_hosts: str = ""
     sync_interval_minutes: int = 0
@@ -64,6 +69,21 @@ class Settings(BaseSettings):
             if host and port.isdigit():
                 pairs.add((host.lower(), int(port)))
         return pairs
+
+    @property
+    def access_enabled(self) -> bool:
+        return bool(self.access_team_domain and self.access_aud)
+
+    @property
+    def access_issuer(self) -> str:
+        domain = (self.access_team_domain or "").strip().rstrip("/")
+        if domain.startswith(("https://", "http://")):
+            return domain
+        return f"https://{domain if '.' in domain else f'{domain}.cloudflareaccess.com'}"
+
+    @property
+    def admin_email_list(self) -> list[str]:
+        return [e.strip().lower() for e in self.admin_emails.split(",") if e.strip()]
 
     @property
     def enabled_cli_providers(self) -> set[str]:

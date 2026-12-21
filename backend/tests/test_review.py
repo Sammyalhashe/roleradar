@@ -351,7 +351,7 @@ async def test_review_finishes_before_notifications_go_out(engine, monkeypatch):
     await add_job("job")
     seen: list[str | None] = []
 
-    async def notify(app_settings, started_at):
+    async def notify(user_id, app_settings, started_at):
         async with db.sessionmaker()() as s:
             seen.extend(r.reviewed_model for r in (await s.execute(select(Ranking))).scalars())
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ResumeOut } from '../api/types'
   import { media } from '../lib/media.svelte'
+  import { useMe } from '../lib/queries'
   import { theme } from '../lib/theme.svelte'
   import { ui, type ModalName } from '../lib/ui.svelte'
   import ResumeTabs from './ResumeTabs.svelte'
@@ -8,6 +9,7 @@
 
   let { resumes, aiConfigured }: { resumes: ResumeOut[]; aiConfigured: boolean } = $props()
 
+  const me = useMe()
   let menuOpen = $state(false)
 
   function showFromMenu(modal: ModalName) {
@@ -44,6 +46,9 @@
       <div
         class="absolute right-2 top-full z-40 mt-1 flex w-44 flex-col gap-1 rounded border border-zinc-300 bg-white p-2 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
       >
+        {#if me.data}
+          <span class="truncate px-1 font-mono text-xs text-zinc-500" data-testid="user-email">{me.data.email}</span>
+        {/if}
         <button class="btn" data-testid="open-watchlist" onclick={() => showFromMenu('watchlist')}>Watchlist</button>
         <button class="btn" data-testid="open-provider-settings" onclick={() => showFromMenu('provider')}>AI Settings</button>
         <button class="btn font-mono" aria-label="Toggle theme" onclick={() => theme.toggle()}>
@@ -61,6 +66,9 @@
       <ResumeTabs {resumes} />
     </div>
     <SyncStatus {aiConfigured} />
+    {#if me.data}
+      <span class="font-mono text-xs text-zinc-500" data-testid="user-email">{me.data.email}</span>
+    {/if}
     <button class="btn" onclick={() => ui.show('watchlist')}>Watchlist</button>
     <button class="btn" data-testid="open-provider-settings" onclick={() => ui.show('provider')}>AI Settings</button>
     <button

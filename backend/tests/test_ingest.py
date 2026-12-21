@@ -1,6 +1,7 @@
 import json
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -8,9 +9,10 @@ import respx
 from sqlalchemy import select
 
 from roleradar import ingest
+from roleradar.ai import tools
 from roleradar.ingest.normalize import canonical_url, normalize_title, parse_salary
 from roleradar.ingest.seed import BOARDS, SEED_ENTRIES
-from roleradar.models import Company, Job, VerifyStatus
+from roleradar.models import OWNER_ID, Company, Job, JobFilter, UserCompany, VerifyStatus
 from roleradar.schemas import AppSettingsOut
 from roleradar.scrapers.base import RawPosting
 
@@ -188,27 +190,29 @@ def test_prefilter_without_target_locations_ignores_location(settings):
     assert ingest.apply_prefilter(posting("Senior C++ Engineer", "Singapore"), settings) == (True, None)
 
 
-async def make_company(session, name="Acme", slug="acme", ats="greenhouse") -> Company:
+async def make_company(session, name="Acme", slug="acme", ats="greenhouse", enabled=True) -> Company:
     company = Company(name=name, category="Test", ats_type=ats, slug=slug)
     session.add(company)
+    await session.flush()
+    session.add(UserCompany(user_id=OWNER_ID, company_id=company.id, category="Test", enabled=enabled))
     await session.commit()
     return company
 
 
-async def test_upsert_insert_unchanged_update(db_session, settings):
+async def test_upsert_insert_unchanged_update(db_session):
     company = await make_company(db_session)
-    first = await ingest.upsert_postings(db_session, company, [raw()], settings)
+    first = await ingest.upsert_postings(db_session, company, [raw()])
     assert (first.inserted, first.updated, first.unchanged) == (1, 0, 0)
     job = (await db_session.scalars(select(Job))).one()
     first_seen = job.first_seen_at
     assert job.company_id == company.id and first.changed_job_ids == [job.id]
 
-    again = await ingest.upsert_postings(db_session, company, [raw()], settings)
+    again = await ingest.upsert_postings(db_session, company, [raw()])
     assert (again.inserted, again.updated, again.unchanged) == (0, 0, 1)
     assert again.changed_job_ids == []
 
     changed = await ingest.upsert_postings(
-        db_session, company, [raw(description="New text $200,000 - $250,000")], settings
+        db_session, company, [raw(description="New text $200,000 - $250,000")]
     )
     assert (changed.updated, changed.changed_job_ids) == (1, [job.id])
     await db_session.refresh(job)
@@ -218,50 +222,51 @@ async def test_upsert_insert_unchanged_update(db_session, settings):
     assert isinstance(job.first_seen_at, datetime)
 
 
-async def test_dedupe_by_canonical_url_then_identity(db_session, settings):
+async def test_dedupe_by_canonical_url_then_identity(db_session):
     company = await make_company(db_session)
-    await ingest.upsert_postings(db_session, company, [raw()], settings)
+    await ingest.upsert_postings(db_session, company, [raw()])
 
     same_url = raw(
         url="https://boards.greenhouse.io/acme/jobs/1?utm_source=x", title="Senior C++ Engineer II"
     )
-    stats = await ingest.upsert_postings(db_session, company, [same_url], settings)
+    stats = await ingest.upsert_postings(db_session, company, [same_url])
     assert stats.inserted == 0 and stats.updated == 1
 
     same_identity = raw(url="https://careers.acme.com/job/99", title="Senior C++ Engineer II (R555)")
-    stats = await ingest.upsert_postings(db_session, company, [same_identity], settings)
+    stats = await ingest.upsert_postings(db_session, company, [same_identity])
     assert stats.inserted == 0
     assert len((await db_session.scalars(select(Job))).all()) == 1
 
     other_location = raw(url="https://careers.acme.com/job/100", location="London")
-    assert (await ingest.upsert_postings(db_session, company, [other_location], settings)).inserted == 1
+    assert (await ingest.upsert_postings(db_session, company, [other_location])).inserted == 1
 
 
-async def test_prefilter_excludes_but_preserves_override(db_session, settings):
+async def test_prefilter_excludes_but_preserves_override(db_session):
     company = await make_company(db_session)
     intern = raw(title="Software Engineer Intern", url="https://x.example/job/1")
-    stats = await ingest.upsert_postings(db_session, company, [intern], settings)
+    stats = await ingest.upsert_postings(db_session, company, [intern])
     assert (stats.inserted, stats.excluded, stats.changed_job_ids) == (1, 1, [])
     job = (await db_session.scalars(select(Job))).one()
-    assert job.prefilter_passed is False and job.prefilter_reason
+    verdict = await db_session.get(JobFilter, (OWNER_ID, job.id))
+    assert verdict.passed is False and verdict.reason
 
-    job.prefilter_override = True
+    verdict.override = True
     await db_session.commit()
     stats = await ingest.upsert_postings(
-        db_session, company, [raw(title=intern.title, url=intern.url, description="changed")], settings
+        db_session, company, [raw(title=intern.title, url=intern.url, description="changed")]
     )
     assert stats.excluded == 0 and stats.changed_job_ids == [job.id]
-    await db_session.refresh(job)
-    assert job.prefilter_override is True and job.prefilter_passed is False
+    await db_session.refresh(verdict)
+    assert verdict.override is True and verdict.passed is False
 
 
-async def test_company_none_links_existing_company_case_insensitively(db_session, settings):
+async def test_company_none_links_existing_company_case_insensitively(db_session):
     company = await make_company(db_session, name="Jane Street", slug=None, ats="custom")
     postings = [
         raw(source="hn", company_name="jane street", url="https://news.ycombinator.com/item?id=1"),
         raw(source="hn", company_name="Unknown Startup", url="https://news.ycombinator.com/item?id=2"),
     ]
-    stats = await ingest.upsert_postings(db_session, None, postings, settings)
+    stats = await ingest.upsert_postings(db_session, None, postings)
     assert stats.inserted == 2
     jobs = {j.company_name: j for j in (await db_session.scalars(select(Job))).all()}
     assert jobs["jane street"].company_id == company.id
@@ -274,6 +279,7 @@ async def test_seed_watchlist_idempotent(db_session):
     assert await ingest.seed_watchlist(db_session) == 0
     companies = (await db_session.scalars(select(Company))).all()
     assert len(companies) == len(SEED_ENTRIES)
+    assert len((await db_session.scalars(select(UserCompany))).all()) == len(SEED_ENTRIES)
     assert {c.category for c in companies} == {
         "Prop Trading & Low-Latency",
         "AI, Compilers & Data Infrastructure",
@@ -285,8 +291,20 @@ async def test_seed_watchlist_idempotent(db_session):
     assert next(c for c in companies if c.ats_type == "builtin").careers_url.startswith("https://builtin.com")
 
 
+@pytest.fixture
+def trust_example_hosts(monkeypatch):
+    real_guard = tools.ensure_public_url
+
+    async def guard(url, allowed=frozenset()):
+        if (urlsplit(url).hostname or "").endswith(".example.com"):
+            return None
+        return await real_guard(url, allowed)
+
+    monkeypatch.setattr(tools, "ensure_public_url", guard)
+
+
 @respx.mock
-async def test_verify_status_transitions(db_session):
+async def test_verify_status_transitions(db_session, trust_example_hosts):
     ok = await make_company(db_session, "Good", "good")
     missing = await make_company(db_session, "Missing", "missing")
     broken = await make_company(db_session, "Broken", "broken")
@@ -294,9 +312,13 @@ async def test_verify_status_transitions(db_session):
     empty_custom = Company(
         name="EmptyCustom", category="T", ats_type="custom", careers_url="https://e.example.com/"
     )
-    disabled = Company(name="Off", category="T", ats_type="greenhouse", slug="off", enabled=False)
-    db_session.add_all([custom, empty_custom, disabled])
+    db_session.add_all([custom, empty_custom])
+    await db_session.flush()
+    db_session.add_all(
+        UserCompany(user_id=OWNER_ID, company_id=c.id, category="T") for c in (custom, empty_custom)
+    )
     await db_session.commit()
+    await make_company(db_session, "Off", "off", enabled=False)
 
     gh = "https://boards-api.greenhouse.io/v1/boards"
     respx.get(f"{gh}/good/jobs").respond(json=json.loads((ATS / "greenhouse_jobs.json").read_text()))
@@ -320,13 +342,13 @@ async def test_verify_status_transitions(db_session):
 
 
 @respx.mock
-async def test_scrape_company_end_to_end(db_session, settings):
+async def test_scrape_company_end_to_end(db_session):
     company = await make_company(db_session, "Acme", "acme", "lever")
     respx.get("https://api.lever.co/v0/postings/acme").respond(
         json=json.loads((ATS / "lever_postings.json").read_text())
     )
     async with httpx.AsyncClient() as client:
-        stats = await ingest.scrape_company(db_session, client, company, settings)
+        stats = await ingest.scrape_company(db_session, client, company)
     assert stats.inserted == 2
     assert company.last_scraped_at is not None
     jobs = (await db_session.scalars(select(Job))).all()
@@ -334,7 +356,7 @@ async def test_scrape_company_end_to_end(db_session, settings):
 
 
 @respx.mock
-async def test_scrape_hn_company_uses_posting_company_names(db_session, settings):
+async def test_scrape_hn_company_uses_posting_company_names(db_session):
     hn = await make_company(db_session, "HN Who is Hiring", "c++,rust", "hn")
     respx.get("https://hn.algolia.com/api/v1/search_by_date").respond(
         json=json.loads((ATS / "hn_search.json").read_text())
@@ -343,6 +365,6 @@ async def test_scrape_hn_company_uses_posting_company_names(db_session, settings
         json=json.loads((ATS / "hn_item.json").read_text())
     )
     async with httpx.AsyncClient() as client:
-        await ingest.scrape_company(db_session, client, hn, settings)
+        await ingest.scrape_company(db_session, client, hn)
     names = {j.company_name for j in (await db_session.scalars(select(Job))).all()}
     assert names == {"Acme Trading", "Rustly"}

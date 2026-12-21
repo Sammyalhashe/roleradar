@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Me */
+        get: operations["me_api_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/status": {
         parameters: {
             query?: never;
@@ -45,10 +62,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get App Settings */
-        get: operations["get_app_settings_api_settings_get"];
-        /** Put App Settings */
-        put: operations["put_app_settings_api_settings_put"];
+        /** Get User Settings */
+        get: operations["get_user_settings_api_settings_get"];
+        /** Put User Settings */
+        put: operations["put_user_settings_api_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get System Settings */
+        get: operations["get_system_settings_api_admin_settings_get"];
+        /** Put System Settings */
+        put: operations["put_system_settings_api_admin_settings_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -511,6 +546,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/companies/starter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Starter Watchlist */
+        post: operations["add_starter_watchlist_api_companies_starter_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/companies/{company_id}": {
         parameters: {
             query?: never;
@@ -792,90 +844,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** AppSettingsOut */
-        AppSettingsOut: {
-            /** Searxng Url */
-            searxng_url?: string | null;
-            /** Comp Baseline */
-            comp_baseline?: number;
-            /**
-             * Sync Interval Minutes
-             * @default 0
-             */
-            sync_interval_minutes: number;
-            /**
-             * Prefilter Enabled
-             * @default true
-             */
-            prefilter_enabled: boolean;
-            /**
-             * Prefilter Exclude Title Patterns
-             * @default [
-             *       "\\bintern(ship)?\\b",
-             *       "\\bjunior\\b",
-             *       "\\bnew grad\\b",
-             *       "\\bentry[- ]level\\b",
-             *       "\\bcampus\\b",
-             *       "\\bgraduate\\b",
-             *       "\\buniversity\\b",
-             *       "\\b(summer|fall|spring|winter) 20\\d\\d\\b",
-             *       "\\brecruit(er|ing)\\b",
-             *       "\\bsales\\b",
-             *       "\\baccount (executive|manager)\\b",
-             *       "\\bmarketing\\b",
-             *       "\\blegal\\b",
-             *       "\\bcounsel\\b",
-             *       "\\bpayroll\\b",
-             *       "\\bhr\\b"
-             *     ]
-             */
-            prefilter_exclude_title_patterns: string[];
-            /**
-             * Prefilter Require Engineering
-             * @default true
-             */
-            prefilter_require_engineering: boolean;
-            /**
-             * Prefilter Target Locations
-             * @default []
-             */
-            prefilter_target_locations: string[];
-            /**
-             * Discovery Enabled
-             * @default true
-             */
-            discovery_enabled: boolean;
-            /**
-             * Discovery Interval Hours
-             * @default 24
-             */
-            discovery_interval_hours: number;
-            /**
-             * Max Rank Per Sync
-             * @default 200
-             */
-            max_rank_per_sync: number;
-            /**
-             * Max Review Per Sync
-             * @default 15
-             */
-            max_review_per_sync: number;
-            /**
-             * Notify Min Fit
-             * @default 80
-             */
-            notify_min_fit: number | null;
-            /**
-             * Min Credit Usd
-             * @default 0.5
-             */
-            min_credit_usd: number;
-            /**
-             * Ashby Form Api
-             * @default true
-             */
-            ashby_form_api: boolean;
-        };
         /** AppStatus */
         AppStatus: {
             /** Ai Configured */
@@ -1573,6 +1541,15 @@ export interface components {
             /** Sources */
             sources: string[];
         };
+        /** MeOut */
+        MeOut: {
+            /** Email */
+            email: string;
+            /** Name */
+            name: string;
+            /** Is Admin */
+            is_admin: boolean;
+        };
         /** NativePushTokenDelete */
         NativePushTokenDelete: {
             /** Token */
@@ -2016,6 +1993,11 @@ export interface components {
              */
             answer: string;
         };
+        /** StarterWatchlistOut */
+        StarterWatchlistOut: {
+            /** Subscribed */
+            subscribed: number;
+        };
         /** SyncRequest */
         SyncRequest: {
             /**
@@ -2072,6 +2054,96 @@ export interface components {
             /** Finished At */
             finished_at: string | null;
         };
+        /**
+         * SystemSettings
+         * @description Server-wide settings, admin only.
+         */
+        SystemSettings: {
+            /** Searxng Url */
+            searxng_url?: string | null;
+            /**
+             * Sync Interval Minutes
+             * @default 0
+             */
+            sync_interval_minutes: number;
+            /**
+             * Discovery Interval Hours
+             * @default 24
+             */
+            discovery_interval_hours: number;
+            /**
+             * Ashby Form Api
+             * @default true
+             */
+            ashby_form_api: boolean;
+        };
+        /** UserSettings */
+        UserSettings: {
+            /** Comp Baseline */
+            comp_baseline?: number;
+            /**
+             * Prefilter Enabled
+             * @default true
+             */
+            prefilter_enabled: boolean;
+            /**
+             * Prefilter Exclude Title Patterns
+             * @default [
+             *       "\\bintern(ship)?\\b",
+             *       "\\bjunior\\b",
+             *       "\\bnew grad\\b",
+             *       "\\bentry[- ]level\\b",
+             *       "\\bcampus\\b",
+             *       "\\bgraduate\\b",
+             *       "\\buniversity\\b",
+             *       "\\b(summer|fall|spring|winter) 20\\d\\d\\b",
+             *       "\\brecruit(er|ing)\\b",
+             *       "\\bsales\\b",
+             *       "\\baccount (executive|manager)\\b",
+             *       "\\bmarketing\\b",
+             *       "\\blegal\\b",
+             *       "\\bcounsel\\b",
+             *       "\\bpayroll\\b",
+             *       "\\bhr\\b"
+             *     ]
+             */
+            prefilter_exclude_title_patterns: string[];
+            /**
+             * Prefilter Require Engineering
+             * @default true
+             */
+            prefilter_require_engineering: boolean;
+            /**
+             * Prefilter Target Locations
+             * @default []
+             */
+            prefilter_target_locations: string[];
+            /**
+             * Discovery Enabled
+             * @default true
+             */
+            discovery_enabled: boolean;
+            /**
+             * Max Rank Per Sync
+             * @default 200
+             */
+            max_rank_per_sync: number;
+            /**
+             * Max Review Per Sync
+             * @default 15
+             */
+            max_review_per_sync: number;
+            /**
+             * Notify Min Fit
+             * @default 80
+             */
+            notify_min_fit: number | null;
+            /**
+             * Min Credit Usd
+             * @default 0.5
+             */
+            min_credit_usd: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -2124,6 +2196,26 @@ export interface operations {
             };
         };
     };
+    me_api_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeOut"];
+                };
+            };
+        };
+    };
     status_api_status_get: {
         parameters: {
             query?: never;
@@ -2144,7 +2236,7 @@ export interface operations {
             };
         };
     };
-    get_app_settings_api_settings_get: {
+    get_user_settings_api_settings_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2159,12 +2251,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AppSettingsOut"];
+                    "application/json": components["schemas"]["UserSettings"];
                 };
             };
         };
     };
-    put_app_settings_api_settings_put: {
+    put_user_settings_api_settings_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -2173,7 +2265,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AppSettingsOut"];
+                "application/json": components["schemas"]["UserSettings"];
             };
         };
         responses: {
@@ -2183,7 +2275,60 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AppSettingsOut"];
+                    "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_system_settings_api_admin_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemSettings"];
+                };
+            };
+        };
+    };
+    put_system_settings_api_admin_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SystemSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemSettings"];
                 };
             };
             /** @description Validation Error */
@@ -3457,6 +3602,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_starter_watchlist_api_companies_starter_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterWatchlistOut"];
                 };
             };
         };

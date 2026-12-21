@@ -2,7 +2,7 @@
   import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query'
   import { api } from '../api/client'
   import type { ConnectionTestResult, ProviderCreate, ProviderOut, ProviderType } from '../api/types'
-  import { queryKeys } from '../lib/queries'
+  import { queryKeys, useMe } from '../lib/queries'
   import { ui } from '../lib/ui.svelte'
   import AppSettingsForm from './AppSettingsForm.svelte'
   import ApplicantProfileForm from './ApplicantProfileForm.svelte'
@@ -27,10 +27,14 @@
   }
 
   const CLI_TYPES: readonly ProviderType[] = ['claude_cli', 'codex_cli']
+  const ADMIN_ONLY_TYPES: readonly ProviderType[] = [...CLI_TYPES, 'local']
 
   const client = useQueryClient()
   const providers = createQuery(() => ({ queryKey: queryKeys.providers, queryFn: api.providers }))
   const types = createQuery(() => ({ queryKey: queryKeys.providerTypes, queryFn: api.providerTypes }))
+  const me = useMe()
+  // CLI providers run under the server's own login, so only admins are offered them.
+  const offeredTypes = $derived((types.data ?? []).filter((info) => me.data?.is_admin || !ADMIN_ONLY_TYPES.includes(info.type)))
 
   let form = $state<ProviderForm | null>(null)
   let initialized = false
@@ -40,7 +44,7 @@
   const isCli = $derived(form ? CLI_TYPES.includes(form.type) : false)
 
   function blankForm(): ProviderForm {
-    const first = types.data?.find((info) => info.available) ?? types.data?.[0]
+    const first = offeredTypes.find((info) => info.available) ?? offeredTypes[0]
     return {
       id: null,
       type: first?.type ?? 'local',
@@ -229,7 +233,7 @@
               disabled={form.id !== null}
               onchange={(event) => changeType(event.currentTarget.value as ProviderType)}
             >
-              {#each types.data ?? [] as info (info.type)}
+              {#each offeredTypes as info (info.type)}
                 <option value={info.type} disabled={!info.available}>
                   {info.display_name}{info.available ? '' : ` (unavailable: ${info.unavailable_reason ?? 'n/a'})`}
                 </option>

@@ -26,6 +26,27 @@
         }
       }
     },
+    "/api/me": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Me",
+        "operationId": "me_api_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/status": {
       "get": {
         "tags": [
@@ -52,15 +73,15 @@
         "tags": [
           "system"
         ],
-        "summary": "Get App Settings",
-        "operationId": "get_app_settings_api_settings_get",
+        "summary": "Get User Settings",
+        "operationId": "get_user_settings_api_settings_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AppSettingsOut"
+                  "$ref": "#/components/schemas/UserSettings"
                 }
               }
             }
@@ -71,13 +92,13 @@
         "tags": [
           "system"
         ],
-        "summary": "Put App Settings",
-        "operationId": "put_app_settings_api_settings_put",
+        "summary": "Put User Settings",
+        "operationId": "put_user_settings_api_settings_put",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AppSettingsOut"
+                "$ref": "#/components/schemas/UserSettings"
               }
             }
           },
@@ -89,7 +110,67 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AppSettingsOut"
+                  "$ref": "#/components/schemas/UserSettings"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/settings": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get System Settings",
+        "operationId": "get_system_settings_api_admin_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Put System Settings",
+        "operationId": "put_system_settings_api_admin_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemSettings"
                 }
               }
             }
@@ -2154,6 +2235,27 @@
         }
       }
     },
+    "/api/companies/starter": {
+      "post": {
+        "tags": [
+          "companies"
+        ],
+        "summary": "Add Starter Watchlist",
+        "operationId": "add_starter_watchlist_api_companies_starter_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarterWatchlistOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/companies/{company_id}": {
       "patch": {
         "tags": [
@@ -2924,122 +3026,6 @@
   },
   "components": {
     "schemas": {
-      "AppSettingsOut": {
-        "properties": {
-          "searxng_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Searxng Url"
-          },
-          "comp_baseline": {
-            "type": "integer",
-            "title": "Comp Baseline"
-          },
-          "sync_interval_minutes": {
-            "type": "integer",
-            "title": "Sync Interval Minutes",
-            "default": 0
-          },
-          "prefilter_enabled": {
-            "type": "boolean",
-            "title": "Prefilter Enabled",
-            "default": true
-          },
-          "prefilter_exclude_title_patterns": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Prefilter Exclude Title Patterns",
-            "default": [
-              "\\bintern(ship)?\\b",
-              "\\bjunior\\b",
-              "\\bnew grad\\b",
-              "\\bentry[- ]level\\b",
-              "\\bcampus\\b",
-              "\\bgraduate\\b",
-              "\\buniversity\\b",
-              "\\b(summer|fall|spring|winter) 20\\d\\d\\b",
-              "\\brecruit(er|ing)\\b",
-              "\\bsales\\b",
-              "\\baccount (executive|manager)\\b",
-              "\\bmarketing\\b",
-              "\\blegal\\b",
-              "\\bcounsel\\b",
-              "\\bpayroll\\b",
-              "\\bhr\\b"
-            ]
-          },
-          "prefilter_require_engineering": {
-            "type": "boolean",
-            "title": "Prefilter Require Engineering",
-            "default": true
-          },
-          "prefilter_target_locations": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Prefilter Target Locations",
-            "default": []
-          },
-          "discovery_enabled": {
-            "type": "boolean",
-            "title": "Discovery Enabled",
-            "default": true
-          },
-          "discovery_interval_hours": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Discovery Interval Hours",
-            "default": 24
-          },
-          "max_rank_per_sync": {
-            "type": "integer",
-            "title": "Max Rank Per Sync",
-            "default": 200
-          },
-          "max_review_per_sync": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Max Review Per Sync",
-            "default": 15
-          },
-          "notify_min_fit": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notify Min Fit",
-            "default": 80
-          },
-          "min_credit_usd": {
-            "type": "number",
-            "minimum": 0.0,
-            "title": "Min Credit Usd",
-            "default": 0.5
-          },
-          "ashby_form_api": {
-            "type": "boolean",
-            "title": "Ashby Form Api",
-            "default": true
-          }
-        },
-        "type": "object",
-        "title": "AppSettingsOut"
-      },
       "AppStatus": {
         "properties": {
           "ai_configured": {
@@ -4921,6 +4907,29 @@
         ],
         "title": "LeetCodeProblem"
       },
+      "MeOut": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "is_admin": {
+            "type": "boolean",
+            "title": "Is Admin"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "name",
+          "is_admin"
+        ],
+        "title": "MeOut"
+      },
       "NativePushTokenDelete": {
         "properties": {
           "token": {
@@ -6154,6 +6163,19 @@
         "type": "object",
         "title": "StandardAnswer"
       },
+      "StarterWatchlistOut": {
+        "properties": {
+          "subscribed": {
+            "type": "integer",
+            "title": "Subscribed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "subscribed"
+        ],
+        "title": "StarterWatchlistOut"
+      },
       "SyncRequest": {
         "properties": {
           "scrape": {
@@ -6295,6 +6317,129 @@
           "finished_at"
         ],
         "title": "SyncRunOut"
+      },
+      "SystemSettings": {
+        "properties": {
+          "searxng_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Searxng Url"
+          },
+          "sync_interval_minutes": {
+            "type": "integer",
+            "title": "Sync Interval Minutes",
+            "default": 0
+          },
+          "discovery_interval_hours": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Discovery Interval Hours",
+            "default": 24
+          },
+          "ashby_form_api": {
+            "type": "boolean",
+            "title": "Ashby Form Api",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "SystemSettings",
+        "description": "Server-wide settings, admin only."
+      },
+      "UserSettings": {
+        "properties": {
+          "comp_baseline": {
+            "type": "integer",
+            "title": "Comp Baseline"
+          },
+          "prefilter_enabled": {
+            "type": "boolean",
+            "title": "Prefilter Enabled",
+            "default": true
+          },
+          "prefilter_exclude_title_patterns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Prefilter Exclude Title Patterns",
+            "default": [
+              "\\bintern(ship)?\\b",
+              "\\bjunior\\b",
+              "\\bnew grad\\b",
+              "\\bentry[- ]level\\b",
+              "\\bcampus\\b",
+              "\\bgraduate\\b",
+              "\\buniversity\\b",
+              "\\b(summer|fall|spring|winter) 20\\d\\d\\b",
+              "\\brecruit(er|ing)\\b",
+              "\\bsales\\b",
+              "\\baccount (executive|manager)\\b",
+              "\\bmarketing\\b",
+              "\\blegal\\b",
+              "\\bcounsel\\b",
+              "\\bpayroll\\b",
+              "\\bhr\\b"
+            ]
+          },
+          "prefilter_require_engineering": {
+            "type": "boolean",
+            "title": "Prefilter Require Engineering",
+            "default": true
+          },
+          "prefilter_target_locations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Prefilter Target Locations",
+            "default": []
+          },
+          "discovery_enabled": {
+            "type": "boolean",
+            "title": "Discovery Enabled",
+            "default": true
+          },
+          "max_rank_per_sync": {
+            "type": "integer",
+            "title": "Max Rank Per Sync",
+            "default": 200
+          },
+          "max_review_per_sync": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Max Review Per Sync",
+            "default": 15
+          },
+          "notify_min_fit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify Min Fit",
+            "default": 80
+          },
+          "min_credit_usd": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Min Credit Usd",
+            "default": 0.5
+          }
+        },
+        "type": "object",
+        "title": "UserSettings"
       },
       "ValidationError": {
         "properties": {

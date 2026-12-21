@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from roleradar.models import Company, VerifyStatus
+from roleradar.models import OWNER_ID, Company, UserCompany, VerifyStatus
 
 PROP = "Prop Trading & Low-Latency"
 AI = "AI, Compilers & Data Infrastructure"
@@ -84,14 +84,17 @@ SEED_ENTRIES: list[SeedEntry] = [
 ]
 
 
-async def seed_watchlist(session: AsyncSession) -> int:
-    existing = {n.lower() for n in (await session.scalars(select(func.lower(Company.name)))).all()}
-    inserted = 0
+async def seed_watchlist(session: AsyncSession, user_id: int = OWNER_ID) -> int:
+    """Subscribe the user to the starter boards (creating missing ones); returns new subscriptions."""
+    boards = {c.name.lower(): c for c in (await session.scalars(select(Company))).all()}
+    followed = set(
+        await session.scalars(select(UserCompany.company_id).where(UserCompany.user_id == user_id))
+    )
+    subscribed = 0
     for entry in SEED_ENTRIES:
-        if entry.name.lower() in existing:
-            continue
-        session.add(
-            Company(
+        company = boards.get(entry.name.lower())
+        if company is None:
+            company = Company(
                 name=entry.name,
                 category=entry.category,
                 ats_type=entry.ats_type,
@@ -100,7 +103,11 @@ async def seed_watchlist(session: AsyncSession) -> int:
                 verify_status=VerifyStatus.unverified,
                 verify_note=UNCERTAIN_NOTE if entry.uncertain else None,
             )
-        )
-        inserted += 1
+            session.add(company)
+            await session.flush()
+        elif company.id in followed:
+            continue
+        session.add(UserCompany(user_id=user_id, company_id=company.id, category=entry.category))
+        subscribed += 1
     await session.commit()
-    return inserted
+    return subscribed
