@@ -207,6 +207,22 @@ class InterviewPrep(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class JobContacts(Base):
+    __tablename__ = "job_contacts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), unique=True)
+    provider: Mapped[str | None] = mapped_column(String(20))
+    model: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    error: Mapped[str | None] = mapped_column(Text)
+    contacts: Mapped[list[dict[str, Any]]] = mapped_column(default=list)
+    email_pattern: Mapped[str | None] = mapped_column(String(200))
+    notes: Mapped[list[str]] = mapped_column(default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class InterviewPrepFocus(Base):
     __tablename__ = "interview_prep_focus"
     __table_args__ = (UniqueConstraint("prep_id", "resume_id", name="uq_prep_focus"),)

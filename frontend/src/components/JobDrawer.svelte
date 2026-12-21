@@ -8,6 +8,7 @@
   import ApplyKit from './ApplyKit.svelte'
   import CompareView from './CompareView.svelte'
   import CoverLetter from './CoverLetter.svelte'
+  import JobContacts from './JobContacts.svelte'
   import InterviewPrep from './InterviewPrep.svelte'
   import RankingDetail from './RankingDetail.svelte'
 
@@ -183,6 +184,8 @@
       <RankingDetail ranking={detail.ranking ?? null} />
 
       <InterviewPrep {resumeId} {jobId} />
+
+      <JobContacts {resumeId} {jobId} />
 
       <ApplyKit {resumeId} {jobId} applied={detail.status === 'applied'} />
 

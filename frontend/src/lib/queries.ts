@@ -13,6 +13,7 @@ export const queryKeys = {
   jobList: (resumeId: number, query: JobsQuery) => ['jobs', resumeId, 'list', query] as const,
   job: (resumeId: number, jobId: number) => ['jobs', resumeId, 'detail', jobId] as const,
   prep: (resumeId: number, jobId: number) => ['prep', resumeId, jobId] as const,
+  contacts: (jobId: number) => ['contacts', jobId] as const,
   coverLetter: (resumeId: number, jobId: number) => ['cover-letter', resumeId, jobId] as const,
   applyKit: (resumeId: number, jobId: number) => ['apply-kit', resumeId, jobId] as const,
   compare: (jobId: number, a: number, b: number) => ['compare', jobId, a, b] as const,

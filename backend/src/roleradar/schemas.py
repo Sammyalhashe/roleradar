@@ -304,6 +304,42 @@ class PrepOut(BaseModel):
     updated_at: datetime
 
 
+class ContactOut(BaseModel):
+    name: str
+    title: str
+    role: Literal["hiring_manager", "recruiter", "team_member"]
+    email: str | None
+    profile_url: str | None
+    source_url: str
+    confidence: Literal["high", "medium", "low"]
+    why: str
+    unverified: bool
+    source: Literal["posting", "ai"]
+
+
+class JobContactsOut(ORM):
+    id: int
+    job_id: int
+    status: Literal["pending", "ready", "failed"]
+    error: str | None
+    provider: str | None
+    model: str | None
+    contacts: list[ContactOut]
+    email_pattern: str | None
+    notes: list[str]
+    updated_at: datetime
+
+
+class ContactMessageIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    title: str = Field(default="", max_length=200)
+
+
+class ContactMessageOut(BaseModel):
+    subject: str
+    body: str
+
+
 class JobList(BaseModel):
     resume_id: int
     total: int

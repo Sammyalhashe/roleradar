@@ -40,6 +40,9 @@ DISCOVERED_TITLE = "Platform Engineer"
 DISCOVERED_COMPANY = "Discovery Co"
 PREP_COMPANY, PREP_COMPANY_SLUG = "Mock HFT", "mock-hft"
 PREP_CONCEPT = "C++ memory model"
+CONTACT_NAME = "Dana Lee"
+CONTACT_TITLE = "Engineering Manager, Trading"
+CONTACT_MESSAGE = "Hello Dana, I applied for the role last week."
 PREP_QUESTION = "Design a market data feed handler"
 PREP_FOCUS_ACTION = "Ask about the comp band early"
 PREFERENCES_NOTE = "- Avoid pure sales-engineering roles"
@@ -233,6 +236,23 @@ def _prep_reply(system: str, base_url: str) -> tuple[str, dict[str, Any]] | None
     return None
 
 
+def _contacts_reply(system: str, base_url: str) -> tuple[str, dict[str, Any]] | None:
+    if "You find who to contact" in system:
+        person = {
+            "name": CONTACT_NAME,
+            "title": CONTACT_TITLE,
+            "role": "hiring_manager",
+            "profile_url": "https://www.linkedin.com/in/dana-lee",
+            "source_url": f"{base_url}/team",
+            "confidence": "medium",
+            "why": "Leads the trading platform team",
+        }
+        return "contacts", {"contacts": [person], "email_pattern": "first.last@acme.example"}
+    if "follow-up message from a job applicant" in system:
+        return "contact_message", {"subject": "Following up", "body": CONTACT_MESSAGE}
+    return None
+
+
 def _chat_reply(world: MockWorld, authorization: str | None, payload: dict[str, Any]) -> dict[str, Any]:
     messages = payload.get("messages", [])
     system = next((m["content"] for m in messages if m["role"] == "system"), "")
@@ -260,6 +280,10 @@ def _chat_reply(world: MockWorld, authorization: str | None, payload: dict[str, 
         message = {"role": "assistant", "content": json.dumps({"answers": answers})}
     elif prep := _prep_reply(system, world.url):
         kind, result = prep
+        world.llm_calls.append(LLMCall(kind, authorization, payload))
+        message = {"role": "assistant", "content": json.dumps(result)}
+    elif contacts := _contacts_reply(system, world.url):
+        kind, result = contacts
         world.llm_calls.append(LLMCall(kind, authorization, payload))
         message = {"role": "assistant", "content": json.dumps(result)}
     else:

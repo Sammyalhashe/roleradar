@@ -6,10 +6,12 @@ import type {
   CompanyCreate,
   CompanyOut,
   CompanyUpdate,
+  ContactMessageOut,
   ConnectionTestResult,
   CoverLetterOut,
   CoverLetterRequest,
   JobCompare,
+  JobContactsOut,
   JobDetail,
   JobList,
   JobRating,
@@ -184,6 +186,11 @@ export const api = {
     request<PrepOut>('POST', `${jobPath(resumeId, jobId)}/prep${force ? '?force=true' : ''}`),
   buildPrepFocus: (resumeId: number, jobId: number) =>
     request<PrepOut>('POST', `${jobPath(resumeId, jobId)}/prep/focus`),
+  jobContacts: (jobId: number) => request<JobContactsOut | null>('GET', `/api/jobs/${jobId}/contacts`),
+  findJobContacts: (jobId: number, force = false) =>
+    request<JobContactsOut>('POST', `/api/jobs/${jobId}/contacts${force ? '?force=true' : ''}`),
+  draftContactMessage: (resumeId: number, jobId: number, name: string, title: string) =>
+    request<ContactMessageOut>('POST', `${jobPath(resumeId, jobId)}/contacts/message`, { json: { name, title } }),
   coverLetter: (resumeId: number, jobId: number) =>
     request<CoverLetterOut | null>('GET', `${jobPath(resumeId, jobId)}/cover-letter`),
   writeCoverLetter: (resumeId: number, jobId: number, body: CoverLetterRequest) =>

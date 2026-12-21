@@ -11,6 +11,9 @@ from pypdf import PdfReader
 from mock_server import (
     API_KEY,
     APPLY_KIT_ESSAY,
+    CONTACT_MESSAGE,
+    CONTACT_NAME,
+    CONTACT_TITLE,
     COVER_LETTER_TEXT,
     DISCOVERED_TITLE,
     MODEL,
@@ -306,6 +309,47 @@ def test_interview_prep_pack_shows_every_section(page: Page, api_app_url: str, m
     pdf = Path(download_info.value.path()).read_bytes()
     assert pdf[:4] == b"%PDF"
     assert len(PdfReader(io.BytesIO(pdf)).get_fields() or {}) >= 4
+
+
+def test_find_hiring_manager_lists_contacts_and_drafts_a_message(
+    page: Page, api_app_url: str, mock_world: MockWorld
+) -> None:
+    api = httpx.Client(base_url=api_app_url, timeout=10)
+    api.post(
+        "/api/providers",
+        json={
+            "type": "local",
+            "name": "E2E Mock",
+            "base_url": f"{mock_world.url}/v1",
+            "model": MODEL,
+            "api_key": API_KEY,
+        },
+    ).raise_for_status()
+    app_settings = api.get("/api/settings").json() | {"searxng_url": mock_world.url}
+    api.put("/api/settings", json=app_settings).raise_for_status()
+    api.post(
+        "/api/resumes",
+        files={"file": ("contacts.txt", b"C++ kernel bypass engineer", "text/plain")},
+        data={"label": "Contacts Resume"},
+    ).raise_for_status()
+    api.post("/api/sync", json={"scrape": True, "discover": False, "rank": True}).raise_for_status()
+    assert wait_for_sync(api_app_url)["status"] == "succeeded"
+
+    page.goto(api_app_url)
+    page.get_by_test_id("job-row").filter(has_text="Senior C++ Low-Latency Trading Engineer").click()
+    page.get_by_test_id("contacts-start").click()
+
+    contact = page.get_by_test_id("contact")
+    expect(contact).to_contain_text(CONTACT_NAME, timeout=20_000)
+    expect(contact).to_contain_text(CONTACT_TITLE)
+    expect(contact.get_by_role("link", name="Source")).to_have_attribute("href", f"{mock_world.url}/team")
+    expect(page.get_by_test_id("contacts-email-pattern")).to_contain_text("guess")
+
+    with page.expect_response(lambda r: r.url.endswith("/contacts/message")):
+        contact.get_by_role("button", name="Draft message").click()
+    expect(contact.get_by_role("textbox", name=f"Message to {CONTACT_NAME}")).to_have_value(CONTACT_MESSAGE)
+    assert len(mock_world.calls_of("contacts")) == 1
+    assert len(mock_world.calls_of("contact_message")) == 1
 
 
 def test_cover_letter_is_written_edited_downloaded_and_regenerated(

@@ -403,6 +403,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Contacts */
+        get: operations["get_contacts_api_jobs__job_id__contacts_get"];
+        put?: never;
+        /** Find Contacts */
+        post: operations["find_contacts_api_jobs__job_id__contacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/resumes/{resume_id}/jobs/{job_id}/contacts/message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Draft Message */
+        post: operations["draft_message_api_resumes__resume_id__jobs__job_id__contacts_message_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/resumes/{resume_id}/jobs/{job_id}/cover-letter": {
         parameters: {
             query?: never;
@@ -1211,6 +1246,55 @@ export interface components {
             /** Model Available */
             model_available?: boolean | null;
         };
+        /** ContactMessageIn */
+        ContactMessageIn: {
+            /** Name */
+            name: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+        };
+        /** ContactMessageOut */
+        ContactMessageOut: {
+            /** Subject */
+            subject: string;
+            /** Body */
+            body: string;
+        };
+        /** ContactOut */
+        ContactOut: {
+            /** Name */
+            name: string;
+            /** Title */
+            title: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "hiring_manager" | "recruiter" | "team_member";
+            /** Email */
+            email: string | null;
+            /** Profile Url */
+            profile_url: string | null;
+            /** Source Url */
+            source_url: string;
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "high" | "medium" | "low";
+            /** Why */
+            why: string;
+            /** Unverified */
+            unverified: boolean;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "posting" | "ai";
+        };
         /** CoverLetterEdit */
         CoverLetterEdit: {
             /** Body */
@@ -1286,6 +1370,35 @@ export interface components {
             job: components["schemas"]["JobDetail"];
             a: components["schemas"]["ResumeRanking"];
             b: components["schemas"]["ResumeRanking"];
+        };
+        /** JobContactsOut */
+        JobContactsOut: {
+            /** Id */
+            id: number;
+            /** Job Id */
+            job_id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "ready" | "failed";
+            /** Error */
+            error: string | null;
+            /** Provider */
+            provider: string | null;
+            /** Model */
+            model: string | null;
+            /** Contacts */
+            contacts: components["schemas"]["ContactOut"][];
+            /** Email Pattern */
+            email_pattern: string | null;
+            /** Notes */
+            notes: string[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** JobDetail */
         JobDetail: {
@@ -2906,6 +3019,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_contacts_api_jobs__job_id__contacts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobContactsOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    find_contacts_api_jobs__job_id__contacts_post: {
+        parameters: {
+            query?: {
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobContactsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draft_message_api_resumes__resume_id__jobs__job_id__contacts_message_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactMessageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactMessageOut"];
                 };
             };
             /** @description Validation Error */
