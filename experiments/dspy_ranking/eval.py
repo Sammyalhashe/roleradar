@@ -54,12 +54,14 @@ async def main() -> None:
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--lite", action="store_true", help="ask for fit_score and verdict only")
+    parser.add_argument("--prompts", default="prompts.jsonl", help="prompt file inside the data dir")
+    parser.add_argument("--tag", default="", help="suffix for the output file; saved under preds/variants/")
     args = parser.parse_args()
-    out_dir = args.data / "preds"
-    out_dir.mkdir(exist_ok=True)
-    out = out_dir / f"{args.model}{'-lite' if args.lite else ''}.jsonl"
+    out_dir = args.data / "preds" / ("variants" if args.tag else "")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{args.model}{'-lite' if args.lite else ''}{'-' + args.tag if args.tag else ''}.jsonl"
     done = {json.loads(x)["id"] for x in out.read_text().splitlines()} if out.exists() else set()
-    prompts = [json.loads(x) for x in (args.data / "prompts.jsonl").read_text().splitlines()]
+    prompts = [json.loads(x) for x in (args.data / args.prompts).read_text().splitlines()]
     todo = [p for p in prompts if p["split"] in args.splits and p["id"] not in done]
     todo = todo[: args.limit] if args.limit else todo
     provider = build_provider(
