@@ -550,6 +550,7 @@ async def _discover(
             raise SyncAborted(f"AI discovery stopped: {e}") from e
         except Exception as e:  # noqa: BLE001
             await progress.bump_stats(discovery_errors=1)
+            log.exception("discovery failed for user %s resume %s", user_id, resume.id)
             message = f"[{resume.label}] discovery failed ({type(e).__name__}: {e})"
         await progress.update(message, progress_done=i)
     if succeeded:
@@ -569,7 +570,9 @@ async def _apply_board_suggestions(session, suggestions: list[dict], user_id: in
         if not name or ats_type not in {"greenhouse", "ashby", "lever", "custom"}:
             continue
         category = s.get("category") or AI_DISCOVERED_CATEGORY
-        existing = by_name.get(name.lower())
+        existing = by_name.get(name.lower()) or await find_board(
+            session, ats_type, s.get("slug"), s.get("careers_url")
+        )
         broken = existing is not None and existing.verify_status in (
             VerifyStatus.needs_discovery,
             VerifyStatus.failed,

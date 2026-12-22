@@ -937,6 +937,19 @@ async def test_discovery_board_suggestions_cannot_repoint_shared_boards(client):
         assert [(c.ats_type, c.slug) for c in (await s.scalars(followed)).all()] == [("lever", "acme-lever")]
 
 
+async def test_discovery_reuses_a_shared_board_suggested_under_another_name(client):
+    board = await follow(client, OWNER)
+    kid = await user_id(client, KID)
+    async with db.sessionmaker()() as s:
+        suggestion = {"name": "Acme Careers", "ats_type": "greenhouse", "slug": "acme"}
+
+        assert await orchestrator._apply_board_suggestions(s, [suggestion], kid) == 1
+
+        boards = (await s.scalars(select(Company).where(Company.slug == "acme"))).all()
+        assert [c.id for c in boards] == [board["id"]]
+        assert await s.get(UserCompany, (kid, board["id"])) is not None
+
+
 async def test_forced_prep_rebuild_keeps_other_users_focus(client, monkeypatch):
     from roleradar.prep import runner as prep_runner
 
