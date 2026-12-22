@@ -48,7 +48,7 @@ def main() -> None:
     for path in sorted((args.data / "preds").glob("*.jsonl")):
         preds = load_jsonl(path)
         print(f"\n== {path.stem}")
-        for split in ("train", "dev", "gold"):
+        for split in ("train", "dev", "gold", "heldout"):
             ids = [i for i, s in split_of.items() if s == split]
             print(row(f"{split} vs Claude", preds, claude, ids))
         if user:

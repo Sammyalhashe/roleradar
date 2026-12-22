@@ -61,7 +61,9 @@ def split_prompt(resume: Resume, job: Job, baseline: int) -> tuple[str, str]:
     return resume_block, job_block
 
 
-def write_batches(data: Path, pairs: list[dict], resumes, jobs, baseline: int, rng: random.Random) -> int:
+def write_batches(
+    data: Path, pairs: list[dict], resumes, jobs, baseline: int, rng: random.Random, batch_size: int = BATCH_SIZE
+) -> int:
     batches_dir = data / "batches"
     batches_dir.mkdir(exist_ok=True)
     count = 0
@@ -79,8 +81,8 @@ def write_batches(data: Path, pairs: list[dict], resumes, jobs, baseline: int, r
     for resume_id in resumes:
         mine = [p for p in pairs if p["resume_id"] == resume_id]
         rng.shuffle(mine)
-        for i in range(0, len(mine), BATCH_SIZE):
-            emit(f"label_r{resume_id}_{i // BATCH_SIZE:02d}", resume_id, mine[i : i + BATCH_SIZE])
+        for i in range(0, len(mine), batch_size):
+            emit(f"label_r{resume_id}_{i // batch_size:02d}", resume_id, mine[i : i + batch_size])
         gold = [p for p in mine if p["split"] == "gold"]
         rng.shuffle(gold)
         if gold:
@@ -107,10 +109,11 @@ def write_eval_prompts(data: Path, pairs: list[dict], resumes, jobs, baseline: i
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, default=Path.home() / "rr-experiment")
+    parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     args = parser.parse_args()
     pairs = [json.loads(line) for line in (args.data / "pairs.jsonl").read_text().splitlines()]
     resumes, jobs, baseline = load_models(args.data)
-    batches = write_batches(args.data, pairs, resumes, jobs, baseline, random.Random(11))
+    batches = write_batches(args.data, pairs, resumes, jobs, baseline, random.Random(11), args.batch_size)
     write_eval_prompts(args.data, pairs, resumes, jobs, baseline)
     print(f"{batches} batch files, {len(pairs)} eval prompts, comp baseline {baseline}")
 

@@ -37,7 +37,9 @@ def sample_resume(rng: random.Random, resume_id: int, job_ids: list[int], bucket
     return chosen + leftovers[: max(0, total - len(chosen))]
 
 
-def assign_splits(rng: random.Random, resume_id: int, job_ids: list[int], buckets: dict) -> list[dict]:
+def assign_splits(
+    rng: random.Random, resume_id: int, job_ids: list[int], buckets: dict, only_split: str | None = None
+) -> list[dict]:
     ordered: list[tuple[str, int]] = []
     for name in BUCKET_QUOTAS:
         group = [j for j in job_ids if buckets.get((resume_id, j), "unranked") == name]
@@ -48,7 +50,7 @@ def assign_splits(rng: random.Random, resume_id: int, job_ids: list[int], bucket
             "id": f"r{resume_id}-j{job_id}",
             "resume_id": resume_id,
             "job_id": job_id,
-            "split": SPLIT_CYCLE[i % len(SPLIT_CYCLE)],
+            "split": only_split or SPLIT_CYCLE[i % len(SPLIT_CYCLE)],
             "prior_bucket": name,
         }
         for i, (name, job_id) in enumerate(ordered)
@@ -60,6 +62,7 @@ def main() -> None:
     parser.add_argument("--data", type=Path, default=Path.home() / "rr-experiment")
     parser.add_argument("--per-resume", type=int, default=150)
     parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--only-split", help="give every pair this split name, e.g. heldout")
     args = parser.parse_args()
     rng = random.Random(args.seed)
     jobs = json.loads((args.data / "jobs.json").read_text())
@@ -69,7 +72,7 @@ def main() -> None:
     pairs: list[dict] = []
     for resume in resumes:
         chosen = sample_resume(rng, resume["id"], all_job_ids, buckets, args.per_resume)
-        pairs += assign_splits(rng, resume["id"], chosen, buckets)
+        pairs += assign_splits(rng, resume["id"], chosen, buckets, args.only_split)
     (args.data / "pairs.jsonl").write_text("".join(json.dumps(p) + "\n" for p in pairs))
     by_split = defaultdict(int)
     for p in pairs:
